@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.vite/
+*.log
+.DS_Store
+apps/api/data/*.json
+apps/api/data/*.sqlite*
+!apps/api/data/.gitkeep
+coverage/

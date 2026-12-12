@@ -1,0 +1,23 @@
+{
+  "name": "@vein-taxi/route-engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@vein-taxi/anatomy": "workspace:*",
+    "@vein-taxi/content": "workspace:*",
+    "@vein-taxi/contracts": "workspace:*",
+    "@vein-taxi/geometry": "workspace:*",
+    "@vein-taxi/simulation": "workspace:*",
+    "@vein-taxi/storytelling": "workspace:*"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  }
+}
