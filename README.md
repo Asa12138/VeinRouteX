@@ -1,10 +1,10 @@
 # 血管打车 · VeinRouteX v1.0.0
 
-[在线体验](https://veinroutex.bfzede.workers.dev/) · [从脚趾到指尖](https://veinroutex.bfzede.workers.dev/?p=toe-to-finger-v2) · [布洛芬去太阳穴](https://veinroutex.bfzede.workers.dev/?p=ibu-temple-v1)
+[GitHub Pages](https://asa12138.github.io/apps/veinroutex/) · [Cloudflare](https://veinroutex.bfzede.workers.dev/) · [从脚趾到指尖](https://asa12138.github.io/apps/veinroutex/?p=toe-to-finger-v2) · [布洛芬去太阳穴](https://asa12138.github.io/apps/veinroutex/?p=ibu-temple-v1)
 
 一颗红细胞从左脚大脚趾出发，去右手食指，为什么要先绕到肺里？选好起点和终点，点击「直发」，沿着绿色路线看它经过哪些血管和器官。
 
-[![血管打车实机界面，绿色路线从左脚大脚趾经心肺通往右手食指](docs/veinroutex.png)](https://veinroutex.bfzede.workers.dev/?p=toe-to-finger-v2)
+[![血管打车实机界面，绿色路线从左脚大脚趾经心肺通往右手食指](docs/veinroutex.png)](https://asa12138.github.io/apps/veinroutex/?p=toe-to-finger-v2)
 
 ## 玩法
 
@@ -30,6 +30,7 @@ pnpm dev
 ## 构建与部署
 
 - **网页版**　运行 `pnpm build`，将 `apps/web/dist` 的内容部署到静态网站根目录。
+- **GitHub Pages**　推送到 `main` 后，[Pages 工作流](.github/workflows/pages.yml) 自动运行 `pnpm build:pages` 并将 `dist/pages` 发布到 [项目站](https://asa12138.github.io/VeinRouteX/)。个人主页的 `/apps/veinroutex/` 直接加载项目站的 `game.js` 和 `game.css`，保留当前地址和分享参数。请保持这两个文件名不变。构建和发布均在游戏仓库内完成。
 - **Cloudflare Workers**　在已有 Worker `veinroutex` 的 Settings → Builds 中连接本仓库。生产分支选 `main`，根目录保留仓库根目录，构建命令为 `pnpm build`，部署命令为 `npx wrangler deploy`。[wrangler.jsonc](wrangler.jsonc) 已指定静态资源目录。
 - **小红书离线版**　需要 Python 3 和小红书上传页提供的 `minitool-zip-builder`。将工具解压至 `.codex/minitool-zip-builder/`，运行 `pnpm build:minitool`，检查通过后生成 `dist/VeinRouteX-Xiaohongshu.zip`。
 
