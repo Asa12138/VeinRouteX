@@ -13,6 +13,8 @@ type Host = {
   launchOptions?: Options;
   miniTool?: {
     getLaunchOptions?: () => Promise<Options>;
+    getStorage?: (options: { key: string }) => Promise<{ data: string }>;
+    setStorage?: (options: { key: string; data: string }) => Promise<unknown>;
     getWindowInfo?: () => Promise<WindowInfo>;
     writeTempFile?: (options: { data: string }) => Promise<{ filePath: string }>;
     saveMediaToPhotosAlbum?: (options: { items: { type: 'image'; filePath: string }[] }) =>
@@ -95,5 +97,19 @@ export async function sendPoster(data: string, action: 'save' | 'share'): Promis
     if (code === 15502) return '请在小红书中全屏打开，关闭其他分享面板后再试。';
     if (code === 15503) return '今天的分享次数已用完，可保存海报。';
     return action === 'save' ? '保存失败，可重试或截屏保留。' : '暂时无法分享，可先保存海报。';
+  }
+}
+
+export async function readMiniSound(key: string): Promise<unknown> {
+  const tool = host()?.miniTool;
+  if (!tool?.getStorage || await clientVersion() < 9460) return;
+  const { data } = await tool.getStorage({ key });
+  return JSON.parse(data);
+}
+
+export async function saveMiniSound(key: string, value: string) {
+  const tool = host()?.miniTool;
+  if (tool?.setStorage && await clientVersion() >= 9460) {
+    await tool.setStorage({ key, data: JSON.stringify(value) });
   }
 }

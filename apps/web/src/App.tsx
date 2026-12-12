@@ -31,6 +31,7 @@ import {
 } from './utils/camera';
 import { layoutCatalog, layoutTrip } from './data/atlasLayout';
 import { sfx } from './utils/sound';
+import { nextSound, readSound, saveSound, soundLabels, voice, voiceCues, type SoundMode } from './utils/voice';
 
 import { isMini } from './minitool/platform';
 
@@ -52,7 +53,9 @@ export const App: React.FC = () => {
   const [phase, setPhase] = useState<AppPhase>('booking');
   const [mode, setMode] = useState<DisplayMode>(initial.mode);
   const [presentationMode, setPresentationMode] = useState(false);
-  const [soundOn, setSoundOn] = useState(true);
+  const [soundMode, setSoundMode] = useState<SoundMode>('voice');
+  const [soundNotice, setSoundNotice] = useState(false);
+  const soundTouched = useRef(false);
   const [showScatter, setShowScatter] = useState(true);
   const [followCamera, setFollowCamera] = useState(true);
   const [layers, setLayers] = useState<MapLayers>(DEFAULT_MAP_LAYERS);
@@ -80,6 +83,7 @@ export const App: React.FC = () => {
     phase,
     isPlaying,
     speedMultiplier,
+    mode,
     urged,
     followCamera,
     presentationMode,
@@ -93,6 +97,7 @@ export const App: React.FC = () => {
     phase,
     isPlaying,
     speedMultiplier,
+    mode,
     urged,
     followCamera,
     presentationMode,
@@ -120,13 +125,55 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    sfx.enabled = soundOn;
-  }, [soundOn]);
+    let disposed = false;
+    void readSound().then(value => {
+      if (!disposed && !soundTouched.current) setSoundMode(value);
+    });
+    const hide = () => { if (document.hidden) voice.stop(); };
+    document.addEventListener('visibilitychange', hide);
+    return () => {
+      disposed = true;
+      document.removeEventListener('visibilitychange', hide);
+      voice.stop();
+    };
+  }, []);
+
+  useEffect(() => {
+    sfx.enabled = soundMode !== 'mute';
+    voice.enabled = soundMode === 'voice';
+    if (!voice.enabled) voice.stop();
+  }, [soundMode]);
+
+  useEffect(() => {
+    if (!soundNotice) return;
+    const timer = window.setTimeout(() => setSoundNotice(false), 1250);
+    return () => clearTimeout(timer);
+  }, [soundMode, soundNotice]);
+
+  const toggleSound = () => {
+    soundTouched.current = true;
+    const value = nextSound[soundMode];
+    setSoundMode(value);
+    setSoundNotice(true);
+    void saveSound(value);
+    if (value === 'voice') {
+      voice.enabled = true;
+      voice.prime();
+    }
+  };
+
+  useEffect(() => {
+    if (phase === 'booking' || (phase === 'navigating' && !isPlaying)) voice.stop();
+  }, [phase, isPlaying]);
+
+  useEffect(() => { voice.stop(); }, [mode]);
 
   const sim = useMemo(
     () => createSimulationModel(trip.simulation, trip.geometry.totalCm, trip.geometry.totalTauS),
     [trip],
   );
+  const cues = useMemo(() => voiceCues(trip, speedMultiplier, showScatter, sim.suggestedRateAtTau),
+    [trip, speedMultiplier, showScatter, sim]);
   const routeGeom = useMemo(
     () => createRouteGeometry(trip.geometry.controlPoints, 720),
     [trip],
@@ -135,6 +182,7 @@ export const App: React.FC = () => {
   const u = useMemo(() => sim.mapUAtTau(tau), [sim, tau]);
 
   const activateTrip = useCallback((nextTrip: ResolvedTrip) => {
+    voice.stop();
     setTrip(layoutTrip(nextTrip));
     setUnsupportedError(null);
     setPhase('booking');
@@ -220,6 +268,11 @@ export const App: React.FC = () => {
   }, []);
 
   const startNavigation = useCallback(() => {
+    const st = stateRef.current;
+    if (st.phase !== 'dispatching') voice.stop();
+    const pickup = st.phase === 'dispatching' && st.mode === 'story' && st.speedMultiplier <= 1
+      && trip.carrierId === 'albumin' && trip.originNodeId === 'villi';
+    voice.play(pickup ? 'pickup' : 'start', st.mode);
     setInvalidLink(false);
     setPhase('navigating');
     setTau(0);
@@ -228,7 +281,7 @@ export const App: React.FC = () => {
     setShowArrivalModal(false);
     setPickMode(null);
     lastStationIdxRef.current = 0;
-  }, []);
+  }, [trip]);
 
   const handleStartOrder = useCallback(
     (skipPay = false) => {
@@ -239,6 +292,7 @@ export const App: React.FC = () => {
       if (skipPay) {
         startNavigation();
       } else {
+        voice.prime();
         setPhase('paying');
       }
     },
@@ -283,6 +337,9 @@ export const App: React.FC = () => {
         const effRate = suggestedRate * st.speedMultiplier;
         const nextTau = Math.min(trip.geometry.totalTauS, st.tau + dt * effRate);
         setTau(nextTau);
+        for (const cue of cues) {
+          if (st.tau < cue.at && nextTau >= cue.at) voice.play(cue.clip, st.mode);
+        }
 
         const passedIdx = trip.stations.reduce((acc, station, idx) => (nextTau >= station.tau ? idx : acc), 0);
         if (passedIdx > lastStationIdxRef.current && passedIdx > 0 && passedIdx < trip.stations.length - 1) {
@@ -301,6 +358,7 @@ export const App: React.FC = () => {
           setPhase('arrived');
           setIsPlaying(false);
           setShowArrivalModal(true);
+          voice.play('arrive', st.mode);
           sfx.arrive();
         }
       }
@@ -370,11 +428,13 @@ export const App: React.FC = () => {
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [routeGeom, sim, startNavigation, trip]);
+  }, [cues, routeGeom, sim, startNavigation, trip]);
 
   const jumpToStationTau = useCallback(
     (targetTau: number) => {
       const clamped = clamp(targetTau, 0, trip.geometry.totalTauS);
+      voice.stop();
+      lastStationIdxRef.current = trip.stations.reduce((idx, s, i) => s.tau <= clamped ? i : idx, 0);
       setTau(clamped);
       if (phase === 'arrived' && clamped < trip.geometry.totalTauS) {
         setPhase('navigating');
@@ -492,6 +552,13 @@ export const App: React.FC = () => {
 
   return (
     <div style={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden' }}>
+      {soundNotice && (
+        <div role="status" style={{
+          position: 'absolute', top: '40%', left: '50%', transform: 'translateX(-50%)', zIndex: 120,
+          background: 'rgba(12,24,44,.94)', color: '#fff', fontSize: 13, fontWeight: 700,
+          padding: '9px 16px', borderRadius: 24, pointerEvents: 'none',
+        }}>{soundLabels[soundMode]}</div>
+      )}
       {invalidLink && (
         <button onClick={() => setInvalidLink(false)} style={{
           position: 'absolute', zIndex: 100, top: '38%', left: '50%', transform: 'translateX(-50%)',
@@ -540,7 +607,7 @@ export const App: React.FC = () => {
           trip={trip}
           phase={phase}
           mode={mode}
-          soundOn={soundOn}
+          soundMode={soundMode}
           layers={layers}
           pickMode={pickMode}
           unsupportedError={unsupportedError}
@@ -557,7 +624,7 @@ export const App: React.FC = () => {
             sfx.tap();
             setMode((m) => (m === 'story' ? 'anatomy' : 'story'));
           }}
-          onToggleSound={() => setSoundOn((s) => !s)}
+          onToggleSound={toggleSound}
           onTogglePresentation={() => {
             sfx.tap();
             setPresentationMode((p) => !p);
@@ -567,6 +634,7 @@ export const App: React.FC = () => {
           onPaymentComplete={handlePaymentComplete}
           onUrgeDriver={() => {
             sfx.tap();
+            voice.play('urge', mode);
             setUrged(true);
           }}
           onSkipDispatch={startNavigation}
@@ -590,7 +658,7 @@ export const App: React.FC = () => {
           followCamera={followCamera}
           showScatter={showScatter}
           presentationMode={presentationMode}
-          soundOn={soundOn}
+          soundMode={soundMode}
           onExit={() => {
             sfx.tap();
             setPhase('booking');
@@ -627,7 +695,7 @@ export const App: React.FC = () => {
             sfx.tap();
             setPresentationMode((p) => !p);
           }}
-          onToggleSound={() => setSoundOn((s) => !s)}
+          onToggleSound={toggleSound}
           onOpenReceipt={() => {
             sfx.tap();
             setShowArrivalModal(true);

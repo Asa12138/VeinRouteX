@@ -1,19 +1,36 @@
+import { voice } from './voice';
+
 /**
  * Lightweight Web Audio synthesizer for VeinRouteX SFX:
  * order ding, keypad tap, payment chime, heartbeat lub-dub, station chime, arrival fanfare.
- * Zero external audio downloads required for local/mobile instant play.
+ * Synthesized locally, with a shared gain control for narration.
  */
 
 class SoundEngine {
   private ctx: AudioContext | null = null;
-  public enabled = true;
+  private bus: GainNode | null = null;
+  private active = true;
+  constructor() {
+    voice.onSpeaking = playing => {
+      if (this.bus && this.ctx && this.active) {
+        this.bus.gain.setTargetAtTime(playing ? 0.23 : 1, this.ctx.currentTime, 0.02);
+      }
+    };
+  }
+
+  set enabled(value: boolean) {
+    this.active = value;
+    if (this.bus && this.ctx) this.bus.gain.setTargetAtTime(value ? 1 : 0, this.ctx.currentTime, 0.01);
+  }
 
   private ensureContext(): AudioContext | null {
-    if (!this.enabled || typeof window === 'undefined') return null;
+    if (!this.active || typeof window === 'undefined') return null;
     if (!this.ctx) {
       const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AC) return null;
       this.ctx = new AC();
+      this.bus = this.ctx.createGain();
+      this.bus.connect(this.ctx.destination);
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
@@ -33,7 +50,7 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(gainVal, now + 0.015);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.bus!);
     osc.start(now);
     osc.stop(now + duration + 0.02);
   }

@@ -19,7 +19,15 @@ if not audit.is_file():
     sys.exit("请先将上传页指定的 minitool-zip-builder 解压到仓库的 .codex/ 目录。")
 for name in files[:2]:
     shutil.copyfile(source / name, stage / name)
-if sorted(p.name for p in stage.iterdir()) != sorted(files):
+audio = source.parent / "public" / "voice"
+(stage / "voice").mkdir(exist_ok=True)
+for clip in sorted(audio.glob("*.mp3")):
+    name = "voice/" + clip.name
+    shutil.copyfile(clip, stage / name)
+    files.append(name)
+if not audio.is_dir() or len(files) == 4:
+    sys.exit("Missing navigation audio")
+if sorted(p.relative_to(stage).as_posix() for p in stage.rglob("*") if p.is_file()) != sorted(files):
     sys.exit("Unexpected files in minitool build")
 
 html = (stage / "index.html").read_text("utf-8")

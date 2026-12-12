@@ -1,3 +1,4 @@
+import { nextSound, soundLabels, type SoundMode } from '../utils/voice';
 import React, { useMemo } from 'react';
 import {
   Compass,
@@ -10,6 +11,7 @@ import {
   Receipt,
   SkipBack,
   SkipForward,
+  Volume1,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -27,7 +29,7 @@ interface NavigationOverlayProps {
   followCamera: boolean;
   showScatter: boolean;
   presentationMode: boolean;
-  soundOn: boolean;
+  soundMode: SoundMode;
   onExit: () => void;
   onTogglePlay: () => void;
   onSeekTau: (tau: number) => void;
@@ -145,7 +147,7 @@ export const NavigationOverlay: React.FC<NavigationOverlayProps> = ({
   followCamera,
   showScatter,
   presentationMode,
-  soundOn,
+  soundMode,
   onExit,
   onTogglePlay,
   onSeekTau,
@@ -513,14 +515,17 @@ export const NavigationOverlay: React.FC<NavigationOverlayProps> = ({
             onClick: onTogglePresentation,
           },
           {
-            label: '声音',
-            active: soundOn,
-            icon: soundOn ? <Volume2 size={15} /> : <VolumeX size={15} />,
+            label: soundMode === 'voice' ? '语音' : soundMode === 'effects' ? '音效' : '静音',
+            title: soundLabels[soundMode] + '，点击切换为' + soundLabels[nextSound[soundMode]],
+            active: soundMode !== 'mute',
+            icon: soundMode === 'voice' ? <Volume2 size={15} /> : soundMode === 'effects' ? <Volume1 size={15} /> : <VolumeX size={15} />,
             onClick: onToggleSound,
           },
         ].map((btn) => (
           <button
             key={btn.label}
+            title={btn.title}
+            aria-label={btn.title}
             onClick={btn.onClick}
             style={{
               width: 46,

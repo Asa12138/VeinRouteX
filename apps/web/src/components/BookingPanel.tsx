@@ -1,3 +1,4 @@
+import { nextSound, soundLabels, type SoundMode } from '../utils/voice';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpDown,
@@ -15,6 +16,7 @@ import {
   Presentation,
   Search,
   ShieldAlert,
+  Volume1,
   Volume2,
   VolumeX,
   X,
@@ -43,7 +45,7 @@ interface BookingPanelProps {
   trip: ResolvedTrip;
   phase: AppPhase;
   mode: DisplayMode;
-  soundOn: boolean;
+  soundMode: SoundMode;
   layers: MapLayers;
   pickMode: 'origin' | 'destination' | null;
   unsupportedError: UnsupportedRouteResponse | null;
@@ -93,7 +95,7 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
   trip,
   phase,
   mode,
-  soundOn,
+  soundMode,
   layers,
   pickMode,
   unsupportedError,
@@ -335,20 +337,21 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
               </button>
               <button
                 onClick={onToggleSound}
-                title="开关音效"
+                title={soundLabels[soundMode] + '，点击切换为' + soundLabels[nextSound[soundMode]]}
+                aria-label={soundLabels[soundMode] + '，点击切换为' + soundLabels[nextSound[soundMode]]}
                 style={{
                   width: 30,
                   height: 30,
                   borderRadius: 999,
                   background: 'rgba(18, 26, 44, 0.9)',
                   border: '1px solid rgba(148, 175, 228, 0.22)',
-                  color: soundOn ? '#93c5fd' : '#64748b',
+                  color: soundMode !== 'mute' ? '#93c5fd' : '#64748b',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                 }}
               >
-                {soundOn ? <Volume2 size={14} /> : <VolumeX size={14} />}
+                {soundMode === 'voice' ? <Volume2 size={14} /> : soundMode === 'effects' ? <Volume1 size={14} /> : <VolumeX size={14} />}
               </button>
             </div>
           </div>
