@@ -3,7 +3,7 @@ import { ANATOMICAL_NODES, VESSEL_EDGES, VESSEL_EDGE_MAP } from '@vein-taxi/anat
 import { createRouteGeometry, smoothSvgPath, pointAtArc, sampleSpline } from '@vein-taxi/geometry';
 import { createSimulationModel, formatDistance, formatSpeed } from '@vein-taxi/simulation';
 import type { ResolveRouteRequest, ResolvedTrip } from '@vein-taxi/contracts';
-import { getCatalog, getPresetTrip, resolveRoute, validateGraphConnectivity } from './index';
+import { getCatalog, getPresetTrip, resolveRoute, planPointToPointRoute, searchAnatomicalNodes, validateWholeBodyReachability, validateGraphConnectivity } from './index';
 
 const catalog = getCatalog();
 const trip = (id: string) => getPresetTrip(id)!;
@@ -12,7 +12,7 @@ const lung = ['right_atrium', 'right_ventricle', 'pulmonary_trunk', 'lung_capill
 
 describe('directed anatomical graph', () => {
   it('connects every node, with real anchors, directional edges and resolvable evidence', () => {
-    expect(validateGraphConnectivity()).toEqual({ ok: true, errors: [], nodeCount: 39, edgeCount: 38 });
+    expect(validateGraphConnectivity()).toEqual({ ok: true, errors: [], nodeCount: 136, edgeCount: 177 });
     expect(Object.keys(VESSEL_EDGE_MAP)).toHaveLength(VESSEL_EDGES.length);
     for (const item of [...catalog.nodes, ...VESSEL_EDGES]) {
       expect(item.uberonId ?? item.fmaId).toMatch(/^(UBERON|FMA):\d+$/);
@@ -33,6 +33,7 @@ describe('directed anatomical graph', () => {
   it('preserves 006 v3 control points, log-speed integral, landmark times and story', () => {
     const t = trip('ibu-temple-v1');
     expect(t.geometry).toMatchObject({ totalCm: 126, totalTauS: 36, walkStartU: 0.94 });
+    expect(t.geometry.controlPoints).toHaveLength(40);
     expect(t.booking).toMatchObject({ driverName: '阿白师傅', atpCost: 38 });
     expect(t.booking.arrivalMechanismAnatomy).toContain('COX');
     expect(t.simulation.landmarksTau).toMatchObject({ sinusoid: 5.8, hepatic_vein: 14.4, eject: 24.04, walk: 29.2, arrive: 36 });
@@ -51,7 +52,7 @@ describe('directed anatomical graph', () => {
     expect(ids(pulmonary)).toEqual(lung);
     expect(pulmonary.segments.map(s => s.oxygenated)).toEqual([false, false, false, true, true, true]);
     expect(ids(trip('rbc-renal-v1'))).toEqual(['left_ventricle', 'eject', 'ascending', 'arch', 'descending_aorta', 'abdominal_aorta', 'right_renal_artery', 'right_kidney']);
-    expect(ids(trip('ibu-knee-v1')).slice(-5)).toEqual(['aortic_bifurcation', 'left_femoral', 'left_popliteal', 'left_knee_capillary', 'left_knee']);
+    expect(ids(trip('ibu-knee-v1')).slice(-6)).toEqual(['aortic_bifurcation', 'left_common_iliac_artery', 'left_femoral', 'left_popliteal', 'left_knee_capillary', 'left_knee']);
     expect(ids(trip('caffeine-brain-v1')).slice(-4)).toEqual(['bifurcation', 'left_ica', 'cerebral_artery', 'cerebral_capillary']);
     expect(ids(trip('iv-arm-head-v1')).slice(-3)).toEqual(['bifurcation', 'temporal', 'head_vessels']);
   });
@@ -95,14 +96,13 @@ describe('directed anatomical graph', () => {
     }
   });
 
-  it('checks all 96 combinations against the physiological entry and destination rules', () => {
+  it('checks all 468 combinations against the physiological entry and destination rules', () => {
     let supported = 0, custom = 0;
     for (const s of catalog.substances) for (const a of catalog.administrations) for (const target of catalog.targets) {
       const t = resolveRoute({ substanceId: s.id, administration: a.id, targetId: target.id });
-      const validAdmin = s.id === 'rbc_oxygen' ? (target.id === 'left_heart' ? 'pulmonary_circuit' : 'systemic_circuit')
-        : s.id === 'iv_tracer' ? 'iv_arm' : 'oral';
-      const validTarget = s.id === 'rbc_oxygen' || (target.id !== 'left_heart' && (target.id !== 'cerebral_capillary' || s.id === 'caffeine'));
-      expect(t.status === 'supported').toBe(validTarget && a.id === validAdmin);
+      const validAdmin = s.allowedAdministrations.includes(a.id) && (a.id === 'pulmonary_circuit') === (target.id === 'left_heart');
+      const validTarget = s.allowedTargets.includes(target.id) && !(s.id === 'iv_tracer' && a.id === 'iv_arm' && target.id === 'cerebral_capillary');
+      expect(t.status === 'supported').toBe(validTarget && validAdmin);
       if (t.status === 'unsupported') {
         expect(t.suggestedPresetIds.length).toBeGreaterThan(0);
         continue;
@@ -112,12 +112,12 @@ describe('directed anatomical graph', () => {
       const path = ids(t);
       expect(path[0]).toBe(a.originNodeId);
       if (a.id === 'oral') expect(path.slice(0, 7)).toEqual(['villi', 'portal', 'liver_in', 'sinusoid', 'hepatic_vein', 'liver_out', 'ivc']);
-      if (a.id === 'iv_arm') expect(path.slice(0, 3)).toEqual(['arm_iv_entry', 'right_subclavian', 'svc']);
-      if (a.id !== 'systemic_circuit') expect(path.slice(path.indexOf('right_atrium'), path.indexOf('left_ventricle') + 1)).toEqual(lung);
-      expect(t.geometry.scatterBranches.length > 0).toBe(path.includes('arch'));
+      if (a.id === 'iv_arm') expect(path.slice(0, 5)).toEqual(['arm_iv_entry','right_cubital_vein','right_subclavian','right_brachiocephalic_vein','svc']);
+      if (a.id !== 'systemic_circuit' && a.id !== 'inhaled') expect(path.slice(path.indexOf('right_atrium'), path.indexOf('left_ventricle') + 1)).toEqual(lung);
+      if (path.includes('arch')) expect(t.geometry.scatterBranches.length).toBeGreaterThan(0);
       expect(t.geometry.walkStartU !== undefined).toBe(s.id === 'ibuprofen' && ['left_temple', 'left_knee'].includes(target.id));
     }
-    expect([supported, custom]).toEqual([19, 13]);
+    expect([supported, custom]).toEqual([49, 41]);
   });
 
   it('explains rejections and handles mismatched versions and carrier choices', () => {
@@ -144,5 +144,81 @@ describe('directed anatomical graph', () => {
     expect(formatDistance(126)).toEqual({ value: '1.26', unit: '米' });
     expect(formatDistance(0.003)).toEqual({ value: '30', unit: '微米' });
     expect(formatSpeed(0.003)).toEqual({ value: '30', unit: 'μm/s' });
+  });
+});
+
+function plan(originNodeId: string, destinationNodeId: string) {
+  const r = planPointToPointRoute({ originNodeId, destinationNodeId });
+  if (r.status !== 'supported') throw new Error(r.code);
+  return r;
+}
+
+describe('whole-body navigation', () => {
+  it('closes a directed loop through both ventricles and lungs at every landmark', () => {
+    expect(validateWholeBodyReachability()).toMatchObject({ ok:true,errors:[] });
+    expect(catalog.atlasStats).toEqual({ nodeCount:catalog.nodes.length, edgeCount:catalog.edges.length,
+      organCount:catalog.organs.length, vccfVesselCount:1082 });
+    expect(catalog.presets).toHaveLength(10);
+    expect(catalog.organs.length).toBeGreaterThanOrEqual(18);
+    for (const o of catalog.organs) {
+      expect(ANATOMICAL_NODES[o.primaryNodeId]).toMatchObject({x:o.x, y:o.y});
+      expect(searchAnatomicalNodes(o.uberonId).results.map(r => r.nodeId)).toContain(o.primaryNodeId);
+    }
+    for (const {id,diameterMm,region,aliases} of catalog.nodes) {
+      expect(diameterMm).toBeGreaterThan(0);
+      expect(region).toBeTruthy();
+      expect(aliases!.length).toBeGreaterThan(1);
+      const r = plan(id,id);
+      expect(r.routeSummary).toMatchObject({ isRoundTrip:true, passesPulmonaryLoop:true, passesHeart:true });
+      expect(ids(r)).toEqual(expect.arrayContaining(['right_atrium','left_ventricle','right_ventricle']));
+      expect(ids(r).filter(n => n === id)).toHaveLength(2);
+      expect(new Set(ids(r)).size).toBe(r.segments.length);
+      expect(r.stations[0].tau).toBe(0);
+      expect(r.stations.at(-1)!.tau).toBe(r.geometry.totalTauS);
+      expect(r.segments.every(s => s.tau1 > s.tau0 && s.diameterMm! > 0)).toBe(true);
+      expect(r.events.every(e => e.startTau >= 0 && e.endTau > e.startTau && e.endTau <= r.geometry.totalTauS)).toBe(true);
+      expect(r.geometry.totalTauS).toBeLessThanOrEqual(52);
+      expect(r.geometry.totalCm).toBeCloseTo(r.segments.reduce((sum,s) => sum+VESSEL_EDGE_MAP[s.edgeId].physiologicalLengthCm,0),6);
+    }
+  });
+  it('travels from toe to finger by venous return, pulmonary circulation and arterial supply', () => {
+    const r = plan('left_big_toe','right_index_finger');
+    expect(r).toMatchObject({routeKind:'point_to_point', substanceId:'iv_tracer', carrierId:'free_plasma'});
+    expect(ids(r)).toEqual(['left_big_toe','left_saphenous_vein','left_popliteal_vein','left_femoral_vein',
+      'left_common_iliac_vein','ivc_bifurcation','ivc_renal','ivc',...lung,'eject','ascending','arch','brachiocephalic_trunk',
+      'right_subclavian_artery','right_axillary_artery','right_brachial_artery','right_elbow','right_radial_artery',
+      'right_wrist','right_palm','right_index_finger']);
+    expect(r.events.map(e=>e.id)).toContain('leg-return');
+    expect(r.geometry.scatterBranches.every(b=>!r.segments.some(s=>s.edgeId===b.id))).toBe(true);
+  });
+  it('distinguishes portal, sublingual and pulmonary origins', () => {
+    expect(ids(plan('left_vertebral_artery','cerebellum'))).toEqual(['left_vertebral_artery','basilar_artery','cerebellum']);
+    expect(ids(plan('basilar_artery','cerebral_capillary'))).toEqual(['basilar_artery','left_pca','cerebral_capillary']);
+    expect(plan('left_ica','left_pca').segments[0].nameZh).toContain('后交通动脉');
+    const gastric = plan('stomach','left_eye');
+    expect(gastric.routeSummary.passesLiverFirstPass).toBe(true);
+    expect(ids(gastric)).toEqual(expect.arrayContaining(['portal','sinusoid',...lung,'carotid','left_ica','left_eye']));
+    const nitro = plan('sublingual_mucosa','coronary_myocardium');
+    expect(nitro.routeSummary).toMatchObject({passesCoronary:true,passesLiverFirstPass:false});
+    expect(ids(nitro)).toContain('left_coronary_artery');
+    for (const id of ['portal','sinusoid','arch']) expect(ids(nitro)).not.toContain(id);
+    const brain = plan('right_lung_capillary','cerebral_capillary');
+    expect(ids(brain)).not.toContain('right_atrium');
+    expect(brain.routeSummary.passesBrainBBB).toBe(true);
+    expect(brain.pulmonaryWindow?.startTau).toBe(0);
+    expect(brain.pulmonaryWindow?.stages.map(s=>s.name)).toEqual(['肺泡','左心']);
+    expect(plan('left_kidney','left_kidney').routeSummary.passesKidney).toBe(true);
+    expect(plan('hepatic_artery','sinusoid').routeSummary.passesLiverFirstPass).toBe(false);
+    expect(plan('right_atrium','right_ventricle').geometry.totalTauS).toBe(10);
+    expect(plan('temple','right_kidney').routeSummary.passesKidney).toBe(true);
+  });
+  it('rejects unknown IDs, disabled loops and intestinal red-cell entry', () => {
+    const req = {originNodeId:'villi',destinationNodeId:'villi'};
+    expect(planPointToPointRoute({...req,substanceId:'rbc_oxygen'})).toMatchObject({code:'CELL_CANNOT_CROSS_EPITHELIUM'});
+    expect(planPointToPointRoute({...req,allowRoundTrip:false})).toMatchObject({status:'unsupported'});
+    for (const originNodeId of ['','constructor','__proto__','unknown'])
+      expect(planPointToPointRoute({...req,originNodeId})).toMatchObject({code:'NODE_NOT_FOUND'});
+    expect(searchAnatomicalNodes('BIG Left Toe',1).results[0].nodeId).toBe('left_big_toe');
+    expect(searchAnatomicalNodes('FMA:7088').results[0].nodeId).toBe('coronary_myocardium');
   });
 });

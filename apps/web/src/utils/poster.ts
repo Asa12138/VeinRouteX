@@ -309,13 +309,31 @@ export function generateTripPosterDataUrl(
   ctx.font = '700 26px -apple-system, "PingFang SC", sans-serif';
   wrapText(ctx, `到达机制：${mech}`, cardX + 38, cardY + 330, cardW - 76, 36, 2);
 
-  const stopsLine = trip.stations
-    .slice(0, 6)
+  const keyStations =
+    trip.stations.length <= 7
+      ? trip.stations
+      : [
+          trip.stations[0],
+          ...Array.from({ length: 5 }, (_, idx) => {
+            const pos = Math.round(((idx + 1) / 6) * (trip.stations.length - 1));
+            return trip.stations[pos];
+          }),
+          trip.stations[trip.stations.length - 1],
+        ];
+  const stopsLine = keyStations
     .map((s) => (mode === 'story' ? s.nameStory : s.nameAnatomy))
     .join(' → ');
   ctx.fillStyle = '#64748b';
   ctx.font = '500 22px -apple-system, "PingFang SC", sans-serif';
-  wrapText(ctx, `途经站点：${stopsLine}`, cardX + 38, cardY + 414, cardW - 76, 32, 2);
+  wrapText(
+    ctx,
+    `途经站点（共 ${trip.routeSummary?.vesselCount ?? trip.segments.length} 段血管）：${stopsLine}`,
+    cardX + 38,
+    cardY + 414,
+    cardW - 76,
+    32,
+    2,
+  );
 
   // Stars & share code footer inside white card
   const starStr = '★'.repeat(Math.max(1, Math.min(5, rating))) + '☆'.repeat(5 - Math.max(1, Math.min(5, rating)));

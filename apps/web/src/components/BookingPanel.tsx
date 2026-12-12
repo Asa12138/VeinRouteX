@@ -1,31 +1,39 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowUpDown,
   Car,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Compass,
+  Crosshair,
   Delete,
+  Dices,
   Flame,
+  Layers,
+  Map as MapIcon,
   Presentation,
+  Search,
   ShieldAlert,
-  Sparkles,
   Volume2,
   VolumeX,
+  X,
   Zap,
 } from 'lucide-react';
 import type {
-  AdministrationId,
-  CarrierId,
+  BodyRegionId,
   CatalogResponse,
   ContentPackId,
   DisplayMode,
   PopularStatsResponse,
   ResolvedTrip,
+  SearchNodeResult,
   SubstanceId,
-  TargetRegionId,
   UnsupportedRouteResponse,
 } from '@vein-taxi/contracts';
 import { formatDistance } from '@vein-taxi/simulation';
-import type { AppPhase } from './VascularMapView';
+import { searchAnatomicalLocations } from '../api/client';
+import type { AppPhase, MapLayers } from './VascularMapView';
 import { sfx } from '../utils/sound';
 
 interface BookingPanelProps {
@@ -36,16 +44,18 @@ interface BookingPanelProps {
   apiStatusLabel: string;
   soundOn: boolean;
   stats: PopularStatsResponse | null;
+  layers: MapLayers;
+  pickMode: 'origin' | 'destination' | null;
   unsupportedError: UnsupportedRouteResponse | null;
   dispatchProgress: number;
   urged: boolean;
   onSelectPreset: (presetId: string) => void;
-  onResolveCustom: (
-    substanceId: SubstanceId,
-    carrierId: CarrierId,
-    administration: AdministrationId,
-    targetId: TargetRegionId,
-  ) => void;
+  onPlanPointToPoint: (originNodeId: string, destinationNodeId: string, substanceId?: SubstanceId) => void;
+  onSwapEndpoints: () => void;
+  onRandomTrip: () => void;
+  onSetPickMode: (pickMode: 'origin' | 'destination' | null) => void;
+  onToggleLayer: (key: keyof MapLayers) => void;
+  onFlyToOrgan: (organId: string) => void;
   onToggleMode: () => void;
   onToggleSound: () => void;
   onTogglePresentation: () => void;
@@ -57,6 +67,26 @@ interface BookingPanelProps {
   onFocusOverview: () => void;
 }
 
+const REGION_ZH: Record<string, string> = {
+  all: '全身',
+  head: '头脑',
+  neck: '颈部',
+  thorax: '心肺',
+  abdomen: '腹腔',
+  pelvis: '盆腔',
+  upper_limb: '上肢',
+  lower_limb: '下肢',
+};
+
+const SUBSTANCE_EMOJI: Record<SubstanceId, string> = {
+  ibuprofen: '💊',
+  rbc_oxygen: '🩸',
+  iv_tracer: '💧',
+  caffeine: '☕',
+  nitroglycerin: '🫀',
+  glucose: '🍬',
+};
+
 export const BookingPanel: React.FC<BookingPanelProps> = ({
   catalog,
   trip,
@@ -65,11 +95,18 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
   apiStatusLabel,
   soundOn,
   stats,
+  layers,
+  pickMode,
   unsupportedError,
   dispatchProgress,
   urged,
   onSelectPreset,
-  onResolveCustom,
+  onPlanPointToPoint,
+  onSwapEndpoints,
+  onRandomTrip,
+  onSetPickMode,
+  onToggleLayer,
+  onFlyToOrgan,
   onToggleMode,
   onToggleSound,
   onTogglePresentation,
@@ -80,23 +117,83 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
   onSkipDispatch,
   onFocusOverview,
 }) => {
-  const [tab, setTab] = useState<'presets' | 'custom'>('presets');
+  const [tab, setTab] = useState<'presets' | 'organs'>('presets');
+  const [drawerCollapsed, setDrawerCollapsed] = useState(false);
+  const [showLayerMenu, setShowLayerMenu] = useState(false);
   const [packFilter, setPackFilter] = useState<'all' | ContentPackId>('all');
+  const [regionFilter, setRegionFilter] = useState<'all' | BodyRegionId>('all');
   const [payMethod, setPayMethod] = useState<'weixue' | 'zhifubao'>('weixue');
   const [payStep, setPayStep] = useState<'method' | 'keypad' | 'success'>('method');
   const [digits, setDigits] = useState<string[]>([]);
 
-  // Custom builder state
-  const [subId, setSubId] = useState<SubstanceId>(trip.substanceId);
-  const [carId, setCarId] = useState<CarrierId>(trip.carrierId);
-  const [admId, setAdmId] = useState<AdministrationId>(trip.administration);
-  const [tgtId, setTgtId] = useState<TargetRegionId>(trip.targetId);
+  // Interactive Origin / Destination Search Inputs
+  const [activeField, setActiveField] = useState<'origin' | 'destination' | null>(null);
+  const [originText, setOriginText] = useState('');
+  const [destText, setDestText] = useState('');
+  const [searchResults, setSearchResults] = useState<SearchNodeResult[]>([]);
+  const [searching, setSearching] = useState(false);
+
+  const nodeMap = useMemo(() => new Map(catalog.nodes.map((n) => [n.id, n])), [catalog.nodes]);
+
+  const currentOriginLabel = useMemo(() => {
+    const nd = nodeMap.get(trip.originNodeId);
+    if (!nd) return mode === 'story' ? trip.booking.originLabelStory : trip.booking.originLabelAnatomy;
+    return mode === 'story' ? nd.storyNameZh : nd.nameZh;
+  }, [mode, nodeMap, trip.booking.originLabelAnatomy, trip.booking.originLabelStory, trip.originNodeId]);
+
+  const currentDestLabel = useMemo(() => {
+    const nd = nodeMap.get(trip.destinationNodeId);
+    if (!nd) return mode === 'story' ? trip.booking.targetLabelStory : trip.booking.targetLabelAnatomy;
+    return mode === 'story' ? nd.storyNameZh : nd.nameZh;
+  }, [mode, nodeMap, trip.booking.targetLabelAnatomy, trip.booking.targetLabelStory, trip.destinationNodeId]);
+
+  // Keep input values synced with active trip when not actively typing
+  useEffect(() => {
+    if (activeField !== 'origin') setOriginText(currentOriginLabel);
+  }, [activeField, currentOriginLabel]);
+
+  useEffect(() => {
+    if (activeField !== 'destination') setDestText(currentDestLabel);
+  }, [activeField, currentDestLabel]);
+
+  // Live fuzzy search query
+  useEffect(() => {
+    if (!activeField) return;
+    let alive = true;
+    const rawQuery = activeField === 'origin' ? originText : destText;
+    const currentLabel = activeField === 'origin' ? currentOriginLabel : currentDestLabel;
+    // If the user just clicked into the field without changing text, show popular landmarks
+    const query = rawQuery.trim() === currentLabel ? '' : rawQuery.trim();
+    setSearching(true);
+    const timer = setTimeout(async () => {
+      try {
+        const res = await searchAnatomicalLocations(query, 18);
+        if (alive) setSearchResults(res.results);
+      } finally {
+        if (alive) setSearching(false);
+      }
+    }, 90);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [activeField, currentDestLabel, currentOriginLabel, destText, originText]);
 
   const playCounts = new Map<string, number>((stats?.topPresets ?? []).map((p) => [p.presetId, p.count]));
-
   const filteredPresets = catalog.presets.filter((p) => packFilter === 'all' || p.contentPack === packFilter);
-
+  const filteredOrgans = catalog.organs.filter((o) => regionFilter === 'all' || o.region === regionFilter);
   const dist = formatDistance(trip.geometry.totalCm);
+
+  const handleSelectSearchNode = (item: SearchNodeResult) => {
+    sfx.tap();
+    const field = activeField;
+    setActiveField(null);
+    if (field === 'origin') {
+      onPlanPointToPoint(item.nodeId, trip.destinationNodeId, trip.substanceId);
+    } else if (field === 'destination') {
+      onPlanPointToPoint(trip.originNodeId, item.nodeId, trip.substanceId);
+    }
+  };
 
   const handleDigit = (d: string) => {
     sfx.tap();
@@ -118,50 +215,72 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
     }
   };
 
-  const handleApplyCustom = () => {
-    sfx.tap();
-    onResolveCustom(subId, carId, admId, tgtId);
-  };
+  const summaryTags = useMemo(() => {
+    const s = trip.routeSummary;
+    if (!s) return [];
+    const tags: Array<{ text: string; bg: string; color: string }> = [];
+    if (s.passesLiverFirstPass) {
+      tags.push({ text: '过肝首过安检', bg: '#f3e8ff', color: '#7e22ce' });
+    } else {
+      tags.push({ text: '绕过肝脏首过', bg: '#ecfdf5', color: '#047857' });
+    }
+    if (s.passesPulmonaryLoop) {
+      tags.push({ text: '经肺泡换气', bg: '#e0f2fe', color: '#0369a1' });
+    }
+    if (s.passesCoronary) {
+      tags.push({ text: '冠状动脉灌注', bg: '#fef3c7', color: '#b45309' });
+    }
+    if (s.passesBrainBBB) {
+      tags.push({ text: '血脑屏障站', bg: '#ede9fe', color: '#6d28d9' });
+    }
+    if (s.isRoundTrip) {
+      tags.push({ text: '全身闭环往返', bg: '#ffe4e6', color: '#be123c' });
+    }
+    tags.push({ text: `跨 ${s.vesselCount} 段血管`, bg: '#f1f5f9', color: '#334155' });
+    return tags;
+  }, [trip.routeSummary]);
 
   return (
     <>
-      {/* Top Floating Origin / Destination Bar */}
+      {/* Top Floating Brand + Interactive Origin / Destination Planner */}
       {phase === 'booking' && (
         <div
           style={{
             position: 'fixed',
-            top: 12,
+            top: 10,
             left: 12,
             right: 12,
-            maxWidth: 520,
+            maxWidth: 540,
             margin: '0 auto',
-            zIndex: 40,
+            zIndex: 50,
             display: 'flex',
             flexDirection: 'column',
-            gap: 8,
+            gap: 7,
             pointerEvents: 'none',
           }}
         >
-          {/* Brand + Quick controls pill row */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, pointerEvents: 'auto' }}>
+          {/* Brand + Quick controls row */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, pointerEvents: 'auto' }}>
             <div
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: 8,
-                padding: '6px 12px',
+                gap: 7,
+                padding: '5px 11px',
                 borderRadius: 999,
-                background: 'rgba(14, 20, 34, 0.88)',
-                border: '1px solid rgba(140, 175, 240, 0.22)',
+                background: 'rgba(13, 19, 34, 0.9)',
+                border: '1px solid rgba(140, 175, 240, 0.24)',
                 backdropFilter: 'blur(12px)',
               }}
             >
               <span style={{ fontSize: 13, fontWeight: 800, color: '#ffffff' }}>血管打车</span>
-              <span style={{ fontSize: 11, color: '#7fc0ff', fontWeight: 600 }}>VeinRouteX</span>
+              <span style={{ fontSize: 10.5, color: '#7fc0ff', fontWeight: 700 }}>
+                {catalog.atlasStats.nodeCount}站·{catalog.atlasStats.edgeCount}血管
+              </span>
               <span
                 style={{
-                  fontSize: 10.5,
-                  padding: '2px 6px',
+                  fontSize: 10,
+                  padding: '1.5px 6px',
                   borderRadius: 999,
                   background: 'rgba(30, 201, 115, 0.16)',
                   color: '#6ee7b7',
@@ -171,480 +290,941 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
               </span>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
               <button
                 onClick={onToggleMode}
                 style={{
-                  padding: '6px 11px',
+                  padding: '5px 10px',
                   borderRadius: 999,
-                  background: mode === 'story' ? 'rgba(47, 123, 255, 0.9)' : 'rgba(167, 123, 250, 0.9)',
+                  background: mode === 'story' ? 'rgba(47, 123, 255, 0.92)' : 'rgba(167, 123, 250, 0.92)',
                   color: '#ffffff',
-                  fontSize: 12,
+                  fontSize: 11.5,
                   fontWeight: 700,
                 }}
               >
-                {mode === 'story' ? '科普梗模式' : '严谨解剖模式'}
+                {mode === 'story' ? '科普梗' : '严谨解剖'}
               </button>
               <button
-                onClick={onTogglePresentation}
-                title="16:9 演示模式"
+                onClick={() => {
+                  sfx.tap();
+                  setShowLayerMenu((v) => !v);
+                }}
+                title="血管与器官图层"
                 style={{
-                  width: 32,
-                  height: 32,
+                  width: 30,
+                  height: 30,
                   borderRadius: 999,
-                  background: 'rgba(18, 26, 44, 0.88)',
-                  border: '1px solid rgba(148, 175, 228, 0.2)',
+                  background: showLayerMenu ? '#2563eb' : 'rgba(18, 26, 44, 0.9)',
+                  border: '1px solid rgba(148, 175, 228, 0.22)',
                   color: '#dbeafe',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                 }}
               >
-                <Presentation size={15} />
+                <Layers size={14} />
+              </button>
+              <button
+                onClick={onTogglePresentation}
+                title="16:9 演示模式"
+                style={{
+                  width: 30,
+                  height: 30,
+                  borderRadius: 999,
+                  background: 'rgba(18, 26, 44, 0.9)',
+                  border: '1px solid rgba(148, 175, 228, 0.22)',
+                  color: '#dbeafe',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Presentation size={14} />
               </button>
               <button
                 onClick={onToggleSound}
                 title="开关音效"
                 style={{
-                  width: 32,
-                  height: 32,
+                  width: 30,
+                  height: 30,
                   borderRadius: 999,
-                  background: 'rgba(18, 26, 44, 0.88)',
-                  border: '1px solid rgba(148, 175, 228, 0.2)',
+                  background: 'rgba(18, 26, 44, 0.9)',
+                  border: '1px solid rgba(148, 175, 228, 0.22)',
                   color: soundOn ? '#93c5fd' : '#64748b',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                 }}
               >
-                {soundOn ? <Volume2 size={15} /> : <VolumeX size={15} />}
+                {soundOn ? <Volume2 size={14} /> : <VolumeX size={14} />}
               </button>
             </div>
           </div>
 
-          {/* White Gaode-style Origin/Destination Summary Card */}
+          {/* Collapsible Layer Control Popover */}
+          {showLayerMenu && (
+            <div
+              className="animate-float-in"
+              style={{
+                pointerEvents: 'auto',
+                borderRadius: 16,
+                background: 'rgba(14, 21, 37, 0.96)',
+                border: '1px solid rgba(140, 178, 255, 0.28)',
+                padding: '10px 12px',
+                color: '#e2ecff',
+                boxShadow: '0 14px 36px rgba(0,0,0,0.52)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, fontWeight: 700 }}>
+                <span>全人体解剖图层（基于 HuBMAP HRA-VCCF {catalog.atlasStats.vccfVesselCount} 血管参考）</span>
+                <button
+                  onClick={() => setShowLayerMenu(false)}
+                  style={{ background: 'transparent', color: '#94a3b8', display: 'flex' }}
+                >
+                  <X size={14} />
+                </button>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {(
+                  [
+                    { k: 'arteries', label: '动脉网（红）', dot: '#d9536f' },
+                    { k: 'veins', label: '静脉网（蓝）', dot: '#5582c4' },
+                    { k: 'portal', label: '肝门静脉（紫）', dot: '#a875e8' },
+                    { k: 'organs', label: '18+ 脏器', dot: '#34d399' },
+                    { k: 'labels', label: '地标标注', dot: '#fbbf24' },
+                    { k: 'skeleton', label: '骨骼轮廓', dot: '#94a3b8' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.k}
+                    onClick={() => {
+                      sfx.tap();
+                      onToggleLayer(item.k);
+                    }}
+                    style={{
+                      padding: '5px 10px',
+                      borderRadius: 999,
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      background: layers[item.k] ? 'rgba(47, 123, 255, 0.28)' : 'rgba(255,255,255,0.06)',
+                      border: layers[item.k] ? '1px solid rgba(96, 165, 250, 0.6)' : '1px solid rgba(255,255,255,0.1)',
+                      color: layers[item.k] ? '#ffffff' : '#94a3b8',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                    }}
+                  >
+                    <span style={{ width: 7, height: 7, borderRadius: '50%', background: item.dot }} />
+                    <span>{item.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Map Pick Mode Helper Banner */}
+          {pickMode && (
+            <div
+              className="animate-float-in"
+              style={{
+                pointerEvents: 'auto',
+                borderRadius: 14,
+                background: pickMode === 'origin' ? 'rgba(22, 163, 74, 0.95)' : 'rgba(220, 38, 38, 0.95)',
+                color: '#ffffff',
+                padding: '8px 12px',
+                fontSize: 12.5,
+                fontWeight: 700,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                boxShadow: '0 10px 26px rgba(0,0,0,0.42)',
+              }}
+            >
+              <span>
+                🎯 请直接点击人体地图上的任意器官或血管站，设为【{pickMode === 'origin' ? '起点' : '目的地'}】
+              </span>
+              <button
+                onClick={() => onSetPickMode(null)}
+                style={{
+                  padding: '3px 8px',
+                  borderRadius: 8,
+                  background: 'rgba(255,255,255,0.22)',
+                  color: '#ffffff',
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                }}
+              >
+                取消
+              </button>
+            </div>
+          )}
+
+          {/* Gaode-style Interactive Free-Input Origin & Destination Card */}
           <div
             style={{
               pointerEvents: 'auto',
               borderRadius: 18,
-              background: 'rgba(255, 255, 255, 0.97)',
+              background: 'rgba(255, 255, 255, 0.98)',
               color: '#111827',
-              padding: '12px 14px',
-              boxShadow: '0 12px 32px rgba(0, 0, 0, 0.36)',
+              padding: '10px 12px',
+              boxShadow: '0 14px 36px rgba(0, 0, 0, 0.4)',
               display: 'flex',
-              alignItems: 'center',
-              gap: 12,
+              flexDirection: 'column',
+              gap: 8,
             }}
           >
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 7, minWidth: 0 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ width: 9, height: 9, borderRadius: '50%', background: '#1ec973', flexShrink: 0 }} />
-                <span style={{ fontSize: 13.5, fontWeight: 600, color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {mode === 'story' ? trip.booking.originLabelStory : trip.booking.originLabelAnatomy}
-                </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              {/* Swap Button */}
+              <button
+                onClick={() => {
+                  sfx.tap();
+                  setActiveField(null);
+                  onSwapEndpoints();
+                }}
+                title="互换起点与终点（查看反向生理回流路径）"
+                style={{
+                  width: 30,
+                  height: 54,
+                  borderRadius: 10,
+                  background: '#f1f5f9',
+                  color: '#2563eb',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <ArrowUpDown size={15} />
+              </button>
+
+              {/* Two Editable Inputs */}
+              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}>
+                {/* Origin Input */}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 7,
+                    padding: '4px 8px',
+                    borderRadius: 10,
+                    background: activeField === 'origin' ? '#eff6ff' : '#f8fafc',
+                    border: activeField === 'origin' ? '1.5px solid #2563eb' : '1px solid #e2e8f0',
+                  }}
+                >
+                  <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#1ec973', flexShrink: 0 }} />
+                  <input
+                    type="text"
+                    value={originText}
+                    onFocus={() => {
+                      setActiveField('origin');
+                      onSetPickMode(null);
+                    }}
+                    onChange={(e) => setOriginText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && searchResults.length > 0) {
+                        e.preventDefault();
+                        handleSelectSearchNode(searchResults[0]);
+                      }
+                    }}
+                    placeholder="输入起点：小肠 / 左脚大脚趾 / 舌下 / 胃 / 右臂..."
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      border: 'none',
+                      outline: 'none',
+                      background: 'transparent',
+                      fontSize: 13,
+                      fontWeight: 700,
+                      color: '#0f172a',
+                    }}
+                  />
+                  {activeField === 'origin' && originText && (
+                    <button
+                      onClick={() => setOriginText('')}
+                      style={{ background: 'transparent', color: '#94a3b8', display: 'flex', padding: 2 }}
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
+                  <button
+                    onClick={() => {
+                      sfx.tap();
+                      setActiveField(null);
+                      setDrawerCollapsed(true);
+                      onSetPickMode(pickMode === 'origin' ? null : 'origin');
+                    }}
+                    title="在人体地图上点选起点"
+                    style={{
+                      background: pickMode === 'origin' ? '#16a34a' : '#e2e8f0',
+                      color: pickMode === 'origin' ? '#ffffff' : '#475569',
+                      borderRadius: 6,
+                      padding: '3px 6px',
+                      fontSize: 10.5,
+                      fontWeight: 700,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 3,
+                      flexShrink: 0,
+                    }}
+                  >
+                    <Crosshair size={11} />
+                    <span>点图</span>
+                  </button>
+                </div>
+
+                {/* Destination Input */}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 7,
+                    padding: '4px 8px',
+                    borderRadius: 10,
+                    background: activeField === 'destination' ? '#fef2f2' : '#f8fafc',
+                    border: activeField === 'destination' ? '1.5px solid #ef4444' : '1px solid #e2e8f0',
+                  }}
+                >
+                  <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#ef3b48', flexShrink: 0 }} />
+                  <input
+                    type="text"
+                    value={destText}
+                    onFocus={() => {
+                      setActiveField('destination');
+                      onSetPickMode(null);
+                    }}
+                    onChange={(e) => setDestText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && searchResults.length > 0) {
+                        e.preventDefault();
+                        handleSelectSearchNode(searchResults[0]);
+                      }
+                    }}
+                    placeholder="输入终点：太阳穴 / 冠状动脉 / 右手食指 / 眼睛 / 痛风..."
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      border: 'none',
+                      outline: 'none',
+                      background: 'transparent',
+                      fontSize: 13,
+                      fontWeight: 700,
+                      color: '#0f172a',
+                    }}
+                  />
+                  {activeField === 'destination' && destText && (
+                    <button
+                      onClick={() => setDestText('')}
+                      style={{ background: 'transparent', color: '#94a3b8', display: 'flex', padding: 2 }}
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
+                  <button
+                    onClick={() => {
+                      sfx.tap();
+                      setActiveField(null);
+                      setDrawerCollapsed(true);
+                      onSetPickMode(pickMode === 'destination' ? null : 'destination');
+                    }}
+                    title="在人体地图上点选终点"
+                    style={{
+                      background: pickMode === 'destination' ? '#dc2626' : '#e2e8f0',
+                      color: pickMode === 'destination' ? '#ffffff' : '#475569',
+                      borderRadius: 6,
+                      padding: '3px 6px',
+                      fontSize: 10.5,
+                      fontWeight: 700,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 3,
+                      flexShrink: 0,
+                    }}
+                  >
+                    <Crosshair size={11} />
+                    <span>点图</span>
+                  </button>
+                </div>
               </div>
-              <div style={{ height: 1, background: '#edf0f5', marginLeft: 17 }} />
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ width: 9, height: 9, borderRadius: '50%', background: '#ef3b48', flexShrink: 0 }} />
-                <span style={{ fontSize: 14, fontWeight: 700, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {mode === 'story' ? trip.booking.targetLabelStory : trip.booking.targetLabelAnatomy}
-                </span>
+
+              {/* Right Quick Actions: Random + Overview */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 5, flexShrink: 0 }}>
+                <button
+                  onClick={() => {
+                    sfx.tap();
+                    setActiveField(null);
+                    onRandomTrip();
+                  }}
+                  title="随机盲盒：随机抽全身起点与终点"
+                  style={{
+                    padding: '5px 8px',
+                    borderRadius: 9,
+                    background: '#fff7ed',
+                    border: '1px solid #fed7aa',
+                    color: '#c2410c',
+                    fontSize: 11,
+                    fontWeight: 800,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 3,
+                  }}
+                >
+                  <Dices size={13} />
+                  <span>盲盒</span>
+                </button>
+                <button
+                  onClick={() => {
+                    sfx.tap();
+                    setActiveField(null);
+                    onFocusOverview();
+                  }}
+                  title="全身全景"
+                  style={{
+                    padding: '5px 8px',
+                    borderRadius: 9,
+                    background: '#f1f5f9',
+                    color: '#2563eb',
+                    fontSize: 11,
+                    fontWeight: 700,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 3,
+                  }}
+                >
+                  <Compass size={13} />
+                  <span>全景</span>
+                </button>
               </div>
             </div>
-            <button
-              onClick={onFocusOverview}
-              title="全身全景"
-              style={{
-                padding: '8px 10px',
-                borderRadius: 12,
-                background: '#f1f5f9',
-                color: '#2563eb',
-                fontSize: 11.5,
-                fontWeight: 700,
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                gap: 2,
-                flexShrink: 0,
-              }}
-            >
-              <Compass size={16} />
-              <span>全景</span>
-            </button>
+
+            {/* Search Autocomplete Dropdown */}
+            {activeField && (
+              <div
+                style={{
+                  borderTop: '1px solid #e2e8f0',
+                  paddingTop: 8,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11.5, color: '#64748b' }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 700 }}>
+                    <Search size={12} />
+                    <span>
+                      搜索全人体 100+ 器官/血管（支持中文、英文、症状如“痛风”“牙疼”“心梗”“胃疼”）
+                    </span>
+                  </span>
+                  <button
+                    onClick={() => setActiveField(null)}
+                    style={{ background: 'transparent', color: '#2563eb', fontWeight: 700, fontSize: 11.5 }}
+                  >
+                    收起
+                  </button>
+                </div>
+
+                <div style={{ maxHeight: 230, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  {searching && searchResults.length === 0 && (
+                    <div style={{ padding: '12px 6px', fontSize: 12, color: '#64748b', textAlign: 'center' }}>
+                      正在检索全身血管图谱…
+                    </div>
+                  )}
+                  {!searching && searchResults.length === 0 && (
+                    <div style={{ padding: '12px 6px', fontSize: 12, color: '#64748b', textAlign: 'center' }}>
+                      没有找到匹配部位，试试搜「大脚趾」「冠状动脉」「胃」「脾脏」「眼睛」「舌下」「右肾」
+                    </div>
+                  )}
+                  {searchResults.map((item) => (
+                    <button
+                      key={item.nodeId}
+                      onClick={() => handleSelectSearchNode(item)}
+                      style={{
+                        textAlign: 'left',
+                        padding: '7px 9px',
+                        borderRadius: 10,
+                        background: '#f8fafc',
+                        border: '1px solid #e6ebf2',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>
+                            {mode === 'story' ? item.storyNameZh : item.nameZh}
+                          </span>
+                          <span style={{ fontSize: 11, color: '#64748b' }}>
+                            {mode === 'story' ? item.nameZh : item.nameEn}
+                          </span>
+                          {item.matchedAlias && (
+                            <span
+                              style={{
+                                fontSize: 10,
+                                padding: '1px 5px',
+                                borderRadius: 5,
+                                background: '#fef3c7',
+                                color: '#b45309',
+                                fontWeight: 700,
+                              }}
+                            >
+                              匹配:{item.matchedAlias}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                        {item.region && (
+                          <span
+                            style={{
+                              fontSize: 10,
+                              padding: '2px 6px',
+                              borderRadius: 6,
+                              background: '#e0f2fe',
+                              color: '#0369a1',
+                              fontWeight: 700,
+                            }}
+                          >
+                            {REGION_ZH[item.region] ?? item.region}
+                          </span>
+                        )}
+                        <span
+                          style={{
+                            fontSize: 10.5,
+                            fontWeight: 800,
+                            color: activeField === 'origin' ? '#16a34a' : '#dc2626',
+                          }}
+                        >
+                          设为{activeField === 'origin' ? '起点' : '终点'}
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Quick Passenger / Substance Selector + Route Physiology Summary */}
+            {!activeField && (
+              <>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5, overflowX: 'auto', paddingBottom: 1 }}>
+                  <span style={{ fontSize: 11, fontWeight: 700, color: '#64748b', flexShrink: 0 }}>乘客:</span>
+                  {catalog.substances.map((sub) => {
+                    const active = trip.substanceId === sub.id;
+                    return (
+                      <button
+                        key={sub.id}
+                        onClick={() => {
+                          sfx.tap();
+                          onPlanPointToPoint(trip.originNodeId, trip.destinationNodeId, sub.id);
+                        }}
+                        style={{
+                          padding: '3.5px 8px',
+                          borderRadius: 999,
+                          fontSize: 11.5,
+                          fontWeight: 700,
+                          background: active ? '#0f172a' : '#f1f5f9',
+                          color: active ? '#ffffff' : '#334155',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                          flexShrink: 0,
+                        }}
+                      >
+                        <span>{SUBSTANCE_EMOJI[sub.id] ?? '🧬'}</span>
+                        <span>{sub.nameZh}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Live Physiological Route Summary Badges */}
+                {summaryTags.length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center' }}>
+                    {summaryTags.map((t) => (
+                      <span
+                        key={t.text}
+                        style={{
+                          fontSize: 10.5,
+                          fontWeight: 700,
+                          padding: '2px 7px',
+                          borderRadius: 6,
+                          background: t.bg,
+                          color: t.color,
+                        }}
+                      >
+                        {t.text}
+                      </span>
+                    ))}
+                    <span style={{ fontSize: 11, fontWeight: 700, color: '#475569', marginLeft: 'auto' }}>
+                      {dist.value}
+                      {dist.unit} · {trip.geometry.totalTauS}秒
+                    </span>
+                  </div>
+                )}
+
+                {/* Unsupported Guardrail Alert */}
+                {unsupportedError && (
+                  <div
+                    style={{
+                      borderRadius: 12,
+                      background: '#fff5f5',
+                      border: '1px solid #fecaca',
+                      padding: '8px 10px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 5,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 5, color: '#b91c1c', fontWeight: 800, fontSize: 12.5 }}>
+                      <ShieldAlert size={14} />
+                      <span>生理安检提示：{unsupportedError.title}</span>
+                    </div>
+                    <div style={{ fontSize: 11.5, color: '#7f1d1d', lineHeight: 1.45 }}>
+                      {mode === 'story' ? unsupportedError.explanationStory : unsupportedError.explanationAnatomy}
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <button
+                        onClick={() => {
+                          sfx.tap();
+                          onPlanPointToPoint(trip.originNodeId, trip.destinationNodeId, 'iv_tracer');
+                        }}
+                        style={{
+                          padding: '3px 8px',
+                          borderRadius: 7,
+                          background: '#2563eb',
+                          color: '#ffffff',
+                          fontSize: 11,
+                          fontWeight: 700,
+                        }}
+                      >
+                        改乘通用血浆示踪车继续 →
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
           </div>
         </div>
       )}
 
-      {/* Bottom Ride-Hailing Drawer (Booking Phase) */}
+      {/* Bottom Collapsible Ride-Hailing & Whole-Body Organ Explorer Drawer */}
       {phase === 'booking' && (
         <div
           style={{
             position: 'fixed',
             left: 12,
             right: 12,
-            bottom: 12,
-            maxWidth: 520,
+            bottom: 10,
+            maxWidth: 540,
             margin: '0 auto',
             zIndex: 45,
-            borderRadius: 24,
+            borderRadius: 22,
             background: 'rgba(255, 255, 255, 0.98)',
             color: '#111827',
             boxShadow: '0 -10px 42px rgba(0, 0, 0, 0.45)',
-            padding: '14px 16px 16px',
+            padding: drawerCollapsed ? '10px 14px 12px' : '10px 14px 14px',
             display: 'flex',
             flexDirection: 'column',
-            gap: 10,
-            maxHeight: '50vh',
+            gap: 9,
+            maxHeight: drawerCollapsed ? 'auto' : '44vh',
           }}
         >
-          {/* Mode Tabs */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          {/* Drawer Header: Tabs + Collapse Toggle */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
             <div style={{ display: 'flex', gap: 6 }}>
               <button
                 onClick={() => {
                   sfx.tap();
                   setTab('presets');
+                  setDrawerCollapsed(false);
                 }}
                 style={{
-                  padding: '6px 13px',
+                  padding: '5px 11px',
                   borderRadius: 999,
-                  background: tab === 'presets' ? '#e8f1ff' : '#f3f5f9',
-                  color: tab === 'presets' ? '#2563eb' : '#475569',
-                  fontSize: 13,
+                  background: !drawerCollapsed && tab === 'presets' ? '#e8f1ff' : '#f3f5f9',
+                  color: !drawerCollapsed && tab === 'presets' ? '#2563eb' : '#475569',
+                  fontSize: 12.5,
                   fontWeight: 700,
                   display: 'flex',
                   alignItems: 'center',
-                  gap: 5,
+                  gap: 4,
                 }}
               >
-                <Car size={14} />
-                <span>精选专车 (6)</span>
+                <Car size={13} />
+                <span>精选路线 ({catalog.presets.length})</span>
               </button>
               <button
                 onClick={() => {
                   sfx.tap();
-                  setTab('custom');
+                  setTab('organs');
+                  setDrawerCollapsed(false);
                 }}
                 style={{
-                  padding: '6px 13px',
+                  padding: '5px 11px',
                   borderRadius: 999,
-                  background: tab === 'custom' ? '#e8f1ff' : '#f3f5f9',
-                  color: tab === 'custom' ? '#2563eb' : '#475569',
-                  fontSize: 13,
+                  background: !drawerCollapsed && tab === 'organs' ? '#e8f1ff' : '#f3f5f9',
+                  color: !drawerCollapsed && tab === 'organs' ? '#2563eb' : '#475569',
+                  fontSize: 12.5,
                   fontWeight: 700,
                   display: 'flex',
                   alignItems: 'center',
-                  gap: 5,
+                  gap: 4,
                 }}
               >
-                <Sparkles size={14} />
-                <span>自由拼单</span>
+                <MapIcon size={13} />
+                <span>器官图鉴 ({catalog.organs.length})</span>
               </button>
             </div>
 
-            {tab === 'presets' && (
-              <div style={{ display: 'flex', gap: 4 }}>
-                {[
-                  { id: 'all', label: '全部' },
-                  { id: 'circulation_basic', label: '循环' },
-                  { id: 'pharma_special', label: '药物' },
-                ].map((f) => (
-                  <button
-                    key={f.id}
-                    onClick={() => setPackFilter(f.id as 'all' | ContentPackId)}
-                    style={{
-                      padding: '4px 8px',
-                      borderRadius: 8,
-                      fontSize: 11.5,
-                      fontWeight: 600,
-                      background: packFilter === f.id ? '#1e293b' : '#f1f5f9',
-                      color: packFilter === f.id ? '#ffffff' : '#64748b',
-                    }}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
-            )}
+            <button
+              onClick={() => {
+                sfx.tap();
+                setDrawerCollapsed((c) => !c);
+              }}
+              style={{
+                padding: '4px 9px',
+                borderRadius: 999,
+                background: '#f1f5f9',
+                color: '#475569',
+                fontSize: 11.5,
+                fontWeight: 700,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 3,
+              }}
+            >
+              {drawerCollapsed ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+              <span>{drawerCollapsed ? '展开列表' : '收起看全身'}</span>
+            </button>
           </div>
 
-          {/* Tab Content: Presets List */}
-          {tab === 'presets' ? (
-            <div style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8, paddingRight: 2 }}>
-              {filteredPresets.map((p) => {
-                const selected = trip.presetId === p.id;
-                const count = playCounts.get(p.id) ?? 0;
-                const pDist = formatDistance(p.totalCm);
-                return (
-                  <button
-                    key={p.id}
-                    onClick={() => {
-                      sfx.tap();
-                      onSelectPreset(p.id);
-                    }}
-                    style={{
-                      textAlign: 'left',
-                      borderRadius: 15,
-                      border: selected ? '2px solid #2563eb' : '1.5px solid #e6ebf2',
-                      background: selected ? '#f2f7ff' : '#fafbfd',
-                      padding: '10px 12px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 11,
-                    }}
-                  >
-                    <div
-                      style={{
-                        width: 42,
-                        height: 42,
-                        borderRadius: 12,
-                        background: p.accentColor,
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        color: '#ffffff',
-                        fontWeight: 800,
-                        fontSize: 16,
-                        flexShrink: 0,
-                      }}
-                    >
-                      {p.substanceId === 'ibuprofen'
-                        ? '💊'
-                        : p.substanceId === 'rbc_oxygen'
-                          ? '🩸'
-                          : p.substanceId === 'caffeine'
-                            ? '☕'
-                            : '💉'}
-                    </div>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: 14, fontWeight: 700, color: '#0f172a' }}>
-                          {mode === 'story' ? p.titleStory : p.titleAnatomy}
-                        </span>
-                        {p.badge && (
-                          <span
-                            style={{
-                              fontSize: 10.5,
-                              fontWeight: 700,
-                              padding: '1.5px 6px',
-                              borderRadius: 6,
-                              background: p.featured ? '#fff0d6' : '#e8f1ff',
-                              color: p.featured ? '#b45309' : '#2563eb',
-                            }}
-                          >
-                            {p.badge}
-                          </span>
-                        )}
-                        {count > 0 && (
-                          <span
-                            style={{
-                              fontSize: 10.5,
-                              color: '#ea580c',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 2,
-                              fontWeight: 600,
-                            }}
-                          >
-                            <Flame size={11} />
-                            {count}
-                          </span>
-                        )}
-                      </div>
-                      <div
+          {/* Drawer Body */}
+          {!drawerCollapsed && (
+            <>
+              {tab === 'presets' ? (
+                <>
+                  <div style={{ display: 'flex', gap: 5 }}>
+                    {[
+                      { id: 'all', label: '全部路线' },
+                      { id: 'circulation_basic', label: '循环基础' },
+                      { id: 'pharma_special', label: '药物与代谢' },
+                    ].map((f) => (
+                      <button
+                        key={f.id}
+                        onClick={() => setPackFilter(f.id as 'all' | ContentPackId)}
                         style={{
-                          fontSize: 12,
-                          color: '#64748b',
-                          marginTop: 2,
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
+                          padding: '3.5px 9px',
+                          borderRadius: 8,
+                          fontSize: 11,
+                          fontWeight: 700,
+                          background: packFilter === f.id ? '#1e293b' : '#f1f5f9',
+                          color: packFilter === f.id ? '#ffffff' : '#64748b',
                         }}
                       >
-                        {mode === 'story' ? p.subtitleStory : p.subtitleAnatomy} · {pDist.value}
-                        {pDist.unit} · {p.totalTauS}秒
-                      </div>
-                    </div>
-                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                      <div className="tabular-nums" style={{ fontSize: 18, fontWeight: 800, color: '#0f172a', lineHeight: 1 }}>
-                        {p.atpCost}
-                      </div>
-                      <div style={{ fontSize: 10.5, fontWeight: 700, color: '#64748b', marginTop: 2 }}>ATP</div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          ) : (
-            /* Tab Content: Custom Physiological Builder */
-            <div style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 9, paddingRight: 2 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5, fontWeight: 700, color: '#475569' }}>
-                  <span>乘客（分子/细胞）</span>
-                  <select
-                    value={subId}
-                    onChange={(e) => {
-                      const next = e.target.value as SubstanceId;
-                      setSubId(next);
-                      const sub = catalog.substances.find((s) => s.id === next);
-                      if (sub) setCarId(sub.defaultCarrierId);
-                    }}
-                    style={{
-                      padding: '8px 10px',
-                      borderRadius: 10,
-                      border: '1.5px solid #dbe2ee',
-                      background: '#f8fafc',
-                      color: '#0f172a',
-                      fontSize: 13,
-                      fontWeight: 600,
-                    }}
-                  >
-                    {catalog.substances.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {mode === 'story' ? s.storyNameZh : s.nameZh}
-                      </option>
+                        {f.label}
+                      </button>
                     ))}
-                  </select>
-                </label>
-
-                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5, fontWeight: 700, color: '#475569' }}>
-                  <span>载具（运输方式）</span>
-                  <select
-                    value={carId}
-                    onChange={(e) => setCarId(e.target.value as CarrierId)}
-                    style={{
-                      padding: '8px 10px',
-                      borderRadius: 10,
-                      border: '1.5px solid #dbe2ee',
-                      background: '#f8fafc',
-                      color: '#0f172a',
-                      fontSize: 13,
-                      fontWeight: 600,
-                    }}
-                  >
-                    {catalog.carriers.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {mode === 'story' ? c.storyNameZh : c.nameZh}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5, fontWeight: 700, color: '#475569' }}>
-                  <span>上车途径</span>
-                  <select
-                    value={admId}
-                    onChange={(e) => setAdmId(e.target.value as AdministrationId)}
-                    style={{
-                      padding: '8px 10px',
-                      borderRadius: 10,
-                      border: '1.5px solid #dbe2ee',
-                      background: '#f8fafc',
-                      color: '#0f172a',
-                      fontSize: 13,
-                      fontWeight: 600,
-                    }}
-                  >
-                    {catalog.administrations.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {mode === 'story' ? a.storyNameZh : a.nameZh}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5, fontWeight: 700, color: '#475569' }}>
-                  <span>跟踪观察目标</span>
-                  <select
-                    value={tgtId}
-                    onChange={(e) => setTgtId(e.target.value as TargetRegionId)}
-                    style={{
-                      padding: '8px 10px',
-                      borderRadius: 10,
-                      border: '1.5px solid #dbe2ee',
-                      background: '#f8fafc',
-                      color: '#0f172a',
-                      fontSize: 13,
-                      fontWeight: 600,
-                    }}
-                  >
-                    {catalog.targets.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {mode === 'story' ? t.storyNameZh : t.nameZh}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-
-              <button
-                onClick={handleApplyCustom}
-                style={{
-                  padding: '9px 12px',
-                  borderRadius: 12,
-                  background: '#0f172a',
-                  color: '#ffffff',
-                  fontSize: 13,
-                  fontWeight: 700,
-                }}
-              >
-                校验生理合法性并规划血管路线
-              </button>
-
-              {unsupportedError && (
-                <div
-                  style={{
-                    borderRadius: 14,
-                    background: '#fff5f5',
-                    border: '1.5px solid #fecaca',
-                    padding: '10px 12px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 6,
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#b91c1c', fontWeight: 800, fontSize: 13 }}>
-                    <ShieldAlert size={16} />
-                    <span>医学安检拦截：{unsupportedError.title}</span>
                   </div>
-                  <div style={{ fontSize: 12, color: '#7f1d1d', lineHeight: 1.5 }}>
-                    {mode === 'story' ? unsupportedError.explanationStory : unsupportedError.explanationAnatomy}
-                  </div>
-                  {unsupportedError.suggestedPresetIds.length > 0 && (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>
-                      {unsupportedError.suggestedPresetIds.map((sid) => {
-                        const preset = catalog.presets.find((pr) => pr.id === sid);
-                        if (!preset) return null;
-                        return (
-                          <button
-                            key={sid}
-                            onClick={() => {
-                              sfx.tap();
-                              onSelectPreset(sid);
-                              setTab('presets');
-                            }}
+                  <div style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 7, paddingRight: 2 }}>
+                    {filteredPresets.map((p) => {
+                      const selected = trip.presetId === p.id;
+                      const count = playCounts.get(p.id) ?? 0;
+                      const pDist = formatDistance(p.totalCm);
+                      return (
+                        <button
+                          key={p.id}
+                          onClick={() => {
+                            sfx.tap();
+                            onSelectPreset(p.id);
+                          }}
+                          style={{
+                            textAlign: 'left',
+                            borderRadius: 14,
+                            border: selected ? '2px solid #2563eb' : '1.5px solid #e6ebf2',
+                            background: selected ? '#f2f7ff' : '#fafbfd',
+                            padding: '8px 11px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 10,
+                          }}
+                        >
+                          <div
                             style={{
-                              padding: '4px 9px',
-                              borderRadius: 8,
-                              background: '#fee2e2',
-                              color: '#991b1b',
-                              fontSize: 11.5,
-                              fontWeight: 700,
+                              width: 38,
+                              height: 38,
+                              borderRadius: 11,
+                              background: p.accentColor,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              fontSize: 16,
+                              flexShrink: 0,
                             }}
                           >
-                            试试：{preset.titleStory} →
+                            {SUBSTANCE_EMOJI[p.substanceId] ?? '🚗'}
+                          </div>
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                              <span style={{ fontSize: 13.5, fontWeight: 700, color: '#0f172a' }}>
+                                {mode === 'story' ? p.titleStory : p.titleAnatomy}
+                              </span>
+                              {p.badge && (
+                                <span
+                                  style={{
+                                    fontSize: 10,
+                                    fontWeight: 700,
+                                    padding: '1.5px 6px',
+                                    borderRadius: 6,
+                                    background: p.featured ? '#fff0d6' : '#e8f1ff',
+                                    color: p.featured ? '#b45309' : '#2563eb',
+                                  }}
+                                >
+                                  {p.badge}
+                                </span>
+                              )}
+                              {count > 0 && (
+                                <span
+                                  style={{
+                                    fontSize: 10,
+                                    color: '#ea580c',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 2,
+                                    fontWeight: 600,
+                                  }}
+                                >
+                                  <Flame size={10} />
+                                  {count}
+                                </span>
+                              )}
+                            </div>
+                            <div
+                              style={{
+                                fontSize: 11.5,
+                                color: '#64748b',
+                                marginTop: 2,
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {mode === 'story' ? p.subtitleStory : p.subtitleAnatomy} · {pDist.value}
+                              {pDist.unit} · {p.totalTauS}秒
+                            </div>
+                          </div>
+                          <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                            <div className="tabular-nums" style={{ fontSize: 16, fontWeight: 800, color: '#0f172a', lineHeight: 1 }}>
+                              {p.atpCost}
+                            </div>
+                            <div style={{ fontSize: 10, fontWeight: 700, color: '#64748b', marginTop: 2 }}>ATP</div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              ) : (
+                <>
+                  {/* Whole-Body Organ Explorer by Region */}
+                  <div style={{ display: 'flex', gap: 4, overflowX: 'auto', paddingBottom: 2 }}>
+                    {(['all', 'head', 'neck', 'thorax', 'abdomen', 'pelvis', 'upper_limb', 'lower_limb'] as const).map((r) => (
+                      <button
+                        key={r}
+                        onClick={() => setRegionFilter(r)}
+                        style={{
+                          padding: '3.5px 8px',
+                          borderRadius: 8,
+                          fontSize: 11,
+                          fontWeight: 700,
+                          background: regionFilter === r ? '#1e293b' : '#f1f5f9',
+                          color: regionFilter === r ? '#ffffff' : '#64748b',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {REGION_ZH[r]}
+                      </button>
+                    ))}
+                  </div>
+                  <div style={{ overflowY: 'auto', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7, paddingRight: 2 }}>
+                    {filteredOrgans.map((org) => (
+                      <div
+                        key={org.id}
+                        style={{
+                          borderRadius: 13,
+                          border: '1px solid #e2e8f0',
+                          background: '#f8fafc',
+                          padding: '8px 10px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 6,
+                        }}
+                      >
+                        <button
+                          onClick={() => {
+                            sfx.tap();
+                            onFlyToOrgan(org.id);
+                          }}
+                          style={{ textAlign: 'left', background: 'transparent', padding: 0 }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <span style={{ width: 8, height: 8, borderRadius: '50%', background: org.color, flexShrink: 0 }} />
+                            <span style={{ fontSize: 13, fontWeight: 800, color: '#0f172a' }}>{org.nameZh}</span>
+                          </div>
+                          <div style={{ fontSize: 10.5, color: '#64748b', marginTop: 2, fontFamily: 'monospace' }}>
+                            {org.uberonId}
+                          </div>
+                        </button>
+                        <div style={{ display: 'flex', gap: 5 }}>
+                          <button
+                            onClick={() => {
+                              sfx.tap();
+                              onPlanPointToPoint(org.primaryNodeId, trip.destinationNodeId, trip.substanceId);
+                            }}
+                            style={{
+                              flex: 1,
+                              padding: '3.5px 0',
+                              borderRadius: 7,
+                              background: '#dcfce7',
+                              color: '#166534',
+                              fontSize: 11,
+                              fontWeight: 800,
+                            }}
+                          >
+                            设为起点
                           </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
+                          <button
+                            onClick={() => {
+                              sfx.tap();
+                              onPlanPointToPoint(trip.originNodeId, org.primaryNodeId, trip.substanceId);
+                            }}
+                            style={{
+                              flex: 1,
+                              padding: '3.5px 0',
+                              borderRadius: 7,
+                              background: '#fee2e2',
+                              color: '#991b1b',
+                              fontSize: 11,
+                              fontWeight: 800,
+                            }}
+                          >
+                            设为终点
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
               )}
-            </div>
+            </>
           )}
 
           {/* Primary Call Taxi CTA */}
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', paddingTop: 2 }}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <button
               onClick={() => {
                 sfx.orderPlaced();
@@ -652,11 +1232,11 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
               }}
               style={{
                 flex: 1,
-                height: 46,
+                height: 44,
                 borderRadius: 999,
                 background: 'linear-gradient(90deg, #2b70f6 0%, #3b82f6 100%)',
                 color: '#ffffff',
-                fontSize: 15,
+                fontSize: 14.5,
                 fontWeight: 800,
                 boxShadow: '0 8px 20px rgba(43, 112, 246, 0.35)',
               }}
@@ -670,7 +1250,7 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
               }}
               title="跳过支付直接发车"
               style={{
-                height: 46,
+                height: 44,
                 padding: '0 14px',
                 borderRadius: 999,
                 background: '#eef4ff',
@@ -685,10 +1265,6 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
               <Zap size={14} />
               <span>直发</span>
             </button>
-          </div>
-          <div style={{ fontSize: 11, color: '#64748b', textAlign: 'center', lineHeight: 1.35 }}>
-            镜头跟踪其中一辆分子专车（模拟 {dist.value}
-            {dist.unit} · {trip.geometry.totalTauS} 秒）· 点击地图器官可看解剖百科
           </div>
         </div>
       )}
@@ -874,7 +1450,6 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
                   </div>
                 </div>
 
-                {/* 6 Password Dots */}
                 <div
                   style={{
                     margin: '14px 8px',
@@ -903,7 +1478,6 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
                   ))}
                 </div>
 
-                {/* 3x4 Numeric Keypad */}
                 <div
                   style={{
                     background: '#edf0f5',

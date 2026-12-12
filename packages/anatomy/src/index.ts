@@ -1,6 +1,10 @@
+import { branches } from './branches';
 import type { AnatomicalNode, VesselEdge, Pt, TrafficKind, RoadKind, CirculationKind } from '@vein-taxi/contracts';
 
-export const GRAPH_VERSION = '1.0.0';
+import { extendAtlas, reference } from './atlas';
+
+export const GRAPH_VERSION = '2.0.0';
+export const VCCF_VESSEL_COUNT = 1082;
 
 // HuBMAP HRA-VCCF Vessel.csv (CC BY 4.0, see hra-vccf in catalog).
 // Composite paths cite one named anchor. Generic capillaries use VesselTypeID.
@@ -42,7 +46,7 @@ export const ANATOMICAL_NODE_LIST: AnatomicalNode[] = [
   node('svc', 425, 1480, 'junction', '上腔静脉', 'Superior vena cava', '上腔回心快线', '头颈和手臂的车流在这里汇合。', '左右头臂静脉汇成上腔静脉。', ids('0001585', '4720'), 'trunk', 'right'),
   node('right_atrium', 443, 1660, 'chamber', '右心房', 'Right atrium', '右心候车厅', '两条回心快线在这里会合。', '右心房接收上、下腔静脉回流。', ids('0002078', '7096'), 'heart', 'right'),
   node('right_ventricle', 493, 1747, 'chamber', '右心室', 'Right ventricle', '右心发车台', '下一站，肺泡换气区！', '右心室收缩，将血液经肺动脉瓣泵入肺动脉干。', ids('0002080', '7098'), 'heart', 'right'),
-  node('pulmonary_trunk', 520, 1542, 'junction', '肺动脉干', 'Pulmonary trunk', '肺循环入口', '这条动脉里跑的是低氧血。', '肺动脉干分出左、右肺动脉，本次取左支。', ids('0002333', '8612'), 'heart'),
+  node('pulmonary_trunk', 520, 1542, 'junction', '肺动脉干', 'Pulmonary trunk', '肺循环入口', '这条动脉里跑的是低氧血。', '肺动脉干分出左、右肺动脉，分别通向两肺。', ids('0002333', '8612'), 'heart'),
   node('lung_capillary', 851, 1628, 'capillary_bed', '左肺泡周围毛细血管', 'Left alveolar capillary', '肺泡换气服务区', '红细胞装上氧，血液卸下二氧化碳。', '氧由肺泡扩散入血，二氧化碳沿反方向扩散。', ids('0003526'), 'lung', 'left'),
   node('pulmonary_vein', 763, 1691, 'junction', '左肺静脉', 'Left pulmonary vein', '满氧返程线', '这条静脉送回的是富氧血。', '肺静脉将氧合血送入左心房。', ids('0002016', '66643'), 'lung', 'left'),
   node('left_atrium', 608, 1602, 'chamber', '左心房', 'Left atrium', '左心接驳厅', '换气完毕，准备进左心室。', '左心房接收肺静脉回流。', ids('0002079', '7097'), 'heart', 'left'),
@@ -70,22 +74,32 @@ export const ANATOMICAL_NODE_LIST: AnatomicalNode[] = [
   node('left_knee_capillary', 758, 4050, 'capillary_bed', '左膝滑膜毛细血管', 'Left synovial capillaries', '左膝微循环站', '这里紧挨着关节内衬。', '膝周动脉分支为滑膜微血管供血。', cap, 'knee', 'left'),
   node('left_knee', 774, 4030, 'target', '左膝关节滑膜', 'Left knee synovium', '左膝滑膜站', '抵达关节囊内侧的滑膜。', '滑膜富含微血管，参与关节液的形成。', ids('0002018'), 'knee', 'left'),
 ];
+export const CATALOG_ORGANS = extendAtlas(ANATOMICAL_NODE_LIST);
 export const ANATOMICAL_NODES: Record<string, AnatomicalNode> = Object.fromEntries(ANATOMICAL_NODE_LIST.map(n => [n.id, n]));
 const xy = (n: AnatomicalNode): Pt => [n.x, n.y];
 
 // Length and velocity are illustrative gameplay weights, independent of drawing scale.
+const anchorNames: Record<string,string> = {
+    liver_in: 'hepatic portal vein', eject: 'aorta', bifurcation: 'left common carotid artery',
+    head_vessels: 'superficial temporal artery', aortic_bifurcation: 'abdominal aorta',
+    left_femoral: 'superficial femoral artery',
+  };
 function edge(from: string, to: string, kind: RoadKind, circulation: CirculationKind, oxygenated: boolean,
   length: number, speed: number, traffic: TrafficKind = 'smooth', via: Pt[] = [],
   anchor: string | [string, string, ReturnType<typeof ids>] = to): VesselEdge {
   const a = ANATOMICAL_NODES[from], b = ANATOMICAL_NODES[to];
   const ref = typeof anchor === 'string' ? ANATOMICAL_NODES[anchor] :
     { nameZh: anchor[0], nameEn: anchor[1], ...anchor[2] };
+  const vessel = reference(typeof anchor === 'string' ? anchorNames[anchor] ?? ref.nameEn : ref.nameEn);
   return {
+    vccfVesselName: vessel?.vccfVesselName,
+    diameterMm: vessel?.diameterMm ?? (kind === 'capillary' || kind === 'tissue' ? 0.008 :
+      typeof anchor === 'string' ? ANATOMICAL_NODES[anchor].diameterMm : 3),
     id: from + '__' + to, from, to, kind, circulation, oxygenated, traffic,
     nameZh: ref.nameZh, nameEn: ref.nameEn, storyNameZh: b.storyNameZh, major: kind !== 'capillary' && kind !== 'tissue',
     pts: [xy(a), ...via, xy(b)], physiologicalLengthCm: length, nominalSpeedCmps: speed,
     allowedCarriers: kind === 'tissue' ? ['free_plasma'] : ['albumin', 'free_plasma', 'erythrocyte'],
-    uberonId: ref.uberonId, fmaId: ref.fmaId, evidenceIds: [...new Set([...a.evidenceIds, ...b.evidenceIds])], reviewStatus: 'draft'
+    uberonId: vessel ? vessel.uberonId : ref.uberonId, fmaId: vessel ? vessel.fmaId : ref.fmaId, evidenceIds: [...new Set([...a.evidenceIds, ...b.evidenceIds])], reviewStatus: 'draft'
   };
 }
 export const VESSEL_EDGES: VesselEdge[] = [
@@ -96,8 +110,6 @@ export const VESSEL_EDGES: VesselEdge[] = [
   edge('hepatic_vein', 'liver_out', 'vein', 'systemic', false, 5, 8, 'jam', [], 'hepatic_vein'),
   edge('liver_out', 'ivc', 'vein', 'systemic', false, 7, 14),
   edge('ivc', 'right_atrium', 'vein', 'systemic', false, 10, 16, 'smooth', [[440, 1800]], 'ivc'),
-  edge('arm_iv_entry', 'right_subclavian', 'vein', 'systemic', false, 48, 9, 'smooth', [[-82, 2100], [-36, 1750], [0, 1450], [70, 1250]], 'arm_iv_entry'),
-  edge('right_subclavian', 'svc', 'vein', 'systemic', false, 13, 14, 'smooth', [[330, 1380]], ['右头臂静脉', 'Right brachiocephalic vein', ids(undefined, '4751')]),
   edge('svc', 'right_atrium', 'vein', 'systemic', false, 7, 15, 'smooth', [], 'svc'),
   edge('right_atrium', 'right_ventricle', 'heart', 'pulmonary', false, 5, 6),
   edge('right_ventricle', 'pulmonary_trunk', 'artery', 'pulmonary', false, 6, 9, 'smooth', [[522, 1647]]),
@@ -123,11 +135,11 @@ export const VESSEL_EDGES: VesselEdge[] = [
   edge('abdominal_aorta', 'right_renal_artery', 'artery', 'systemic', true, 6, 18),
   edge('right_renal_artery', 'right_kidney', 'capillary', 'microcirculation', true, 4, 2, 'slow'),
   edge('abdominal_aorta', 'aortic_bifurcation', 'artery', 'systemic', true, 15, 15, 'smooth', [[620, 2890]]),
-  edge('aortic_bifurcation', 'left_femoral', 'artery', 'systemic', true, 17, 13, 'smooth', [[685, 3280]], ['左髂总动脉', 'Left common iliac artery', ids('0035529', '14766')]),
   edge('left_femoral', 'left_popliteal', 'artery', 'systemic', true, 31, 12, 'smooth', [[734, 3800]], 'left_femoral'),
   edge('left_popliteal', 'left_knee_capillary', 'capillary', 'microcirculation', true, 2, 1, 'slow', [], ['膝中动脉', 'Middle genicular artery', ids(undefined, '22536')]),
   edge('left_knee_capillary', 'left_knee', 'tissue', 'microcirculation', true, 0.02, 0.003, 'walk'),
 ];
+VESSEL_EDGES.push(...branches(ANATOMICAL_NODES, edge));
 export const VESSEL_EDGE_MAP: Record<string, VesselEdge> = Object.fromEntries(VESSEL_EDGES.map(e => [e.id, e]));
 export const outgoingEdges = (id: string) => VESSEL_EDGES.filter(e => e.from === id);
 export const incomingEdges = (id: string) => VESSEL_EDGES.filter(e => e.to === id);

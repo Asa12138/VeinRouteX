@@ -29,8 +29,8 @@ describe('Fastify API', () => {
     expect(cors.statusCode).toBe(204);
     expect(cors.headers['access-control-allow-origin']).toBe('*');
     const catalog = (await get('/v1/catalog')).json();
-    expect(catalog.nodes).toHaveLength(39);
-    expect(catalog.presets).toHaveLength(6);
+    expect(catalog.nodes).toHaveLength(136);
+    expect(catalog.presets).toHaveLength(10);
     for (const p of catalog.presets) expect((await get('/v1/presets/' + p.id)).json()).toMatchObject({ presetId: p.id, status: 'supported' });
     expect((await get('/v1/presets/no-such-trip')).statusCode).toBe(404);
   });
@@ -60,7 +60,7 @@ describe('Fastify API', () => {
       const record: ShareRecord = response.json();
       expect(record.payload).toEqual(payload);
       expect(record.code).toMatch(/^[A-Z0-9]{8}$/);
-      expect(record.versions.graphVersion).toBe('1.0.0');
+      expect(record.versions.graphVersion).toBe('2.0.0');
       await app.close();
       app = buildApp({ storePath });
       expect((await get('/v1/shares/' + record.code.toLowerCase())).json()).toEqual(record);
@@ -92,5 +92,43 @@ describe('Fastify API', () => {
     await writeFile(storePath, '{', { flag: 'wx', mode: 0o600 });
     expect((await post('/v1/shares', share)).statusCode).toBe(500);
     expect(await readFile(storePath, 'utf8')).toBe('{');
+  });
+});
+
+describe('V2 plan, search and shares', () => {
+  it.each([['脚趾','left_big_toe'],['痛风','left_big_toe'],['冠脉','coronary_myocardium'],
+    ['coronary','coronary_myocardium'],['胃','stomach']])('finds %s',async (q,nodeId) => {
+    const result = (await get('/v1/search?q='+encodeURIComponent(q)+'&limit=1')).json();
+    expect(result.results).toHaveLength(1);
+    expect(result.results[0].nodeId).toBe(nodeId);
+  });
+  it('validates requests and returns structured planning errors',async () => {
+    const req = {originNodeId:'villi',destinationNodeId:'left_eye'};
+    for (const change of [{allowRoundTrip:'no'},{extra:true},{carrierId:'boat'},{mode:'invalid'}])
+      expect((await post('/v1/routes/plan',{...req,...change})).statusCode).toBe(400);
+    expect((await get('/v1/search?limit=-1')).statusCode).toBe(400);
+    expect((await get('/v1/search')).json().results).toHaveLength(16);
+    expect((await post('/v1/routes/plan',{...req,substanceId:'rbc_oxygen'})).json().code).toBe('CELL_CANNOT_CROSS_EPITHELIUM');
+    expect((await post('/v1/routes/plan',{...req,originNodeId:'unknown'})).json().code).toBe('NODE_NOT_FOUND');
+    expect((await post('/v1/events/batch',{events:[{type:'custom_plan',timestamp:new Date().toISOString()}]})).statusCode).toBe(202);
+  });
+  it('persists point-to-point and featured shares across restarts',async () => {
+    const req = {originNodeId:'left_big_toe',destinationNodeId:'right_index_finger'};
+    const t = (await post('/v1/routes/plan',req)).json();
+    expect(t).toMatchObject({...req,routeKind:'point_to_point',status:'supported'});
+    const payload = {...req,substanceId:t.substanceId,carrierId:t.carrierId,mode:'anatomy',speed:1};
+    const created = await post('/v1/shares',payload);
+    expect(created.statusCode).toBe(201);
+    await app.close();
+    app = buildApp({storePath});
+    expect((await get('/v1/shares/'+created.json().code)).json()).toMatchObject({routeId:t.routeId,payload});
+    expect((await post('/v1/shares',{...payload,destinationNodeId:undefined})).statusCode).toBe(400);
+    expect((await post('/v1/shares',{...payload,destinationNodeId:'unknown'})).statusCode).toBe(422);
+    for (const p of (await get('/v1/catalog')).json().presets) {
+      const {presetId,originNodeId,destinationNodeId,substanceId,carrierId,administration,targetId} = (await get('/v1/presets/'+p.id)).json();
+      const saved = await post('/v1/shares',{presetId,originNodeId,destinationNodeId,substanceId,carrierId,administration,targetId,speed:1,mode:'story'});
+      expect(saved.statusCode).toBe(201);
+      expect(saved.json().routeId).toBe(p.id);
+    }
   });
 });

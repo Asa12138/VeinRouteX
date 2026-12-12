@@ -1,5 +1,5 @@
 /**
- * Frozen shared contracts for VeinRouteX (血管打车) Monorepo.
+ * Frozen shared contracts for VeinRouteX (血管打车) V2 Whole-Body Atlas Monorepo.
  * Shared across @vein-taxi/anatomy, route-engine, simulation, storytelling, content, api, and web.
  */
 
@@ -22,17 +22,40 @@ export type Pt = [number, number];
 export type TrafficKind = 'smooth' | 'slow' | 'jam' | 'severe' | 'work' | 'walk';
 export type RoadKind = 'artery' | 'vein' | 'capillary' | 'heart' | 'tissue';
 export type CirculationKind = 'systemic' | 'pulmonary' | 'portal' | 'microcirculation';
+export type BodyRegionId = 'head' | 'neck' | 'thorax' | 'abdomen' | 'pelvis' | 'upper_limb' | 'lower_limb';
 
-export type SubstanceId = 'ibuprofen' | 'rbc_oxygen' | 'iv_tracer' | 'caffeine';
+export type SubstanceId =
+  | 'ibuprofen'
+  | 'rbc_oxygen'
+  | 'iv_tracer'
+  | 'caffeine'
+  | 'nitroglycerin'
+  | 'glucose';
+
 export type CarrierId = 'albumin' | 'erythrocyte' | 'free_plasma';
-export type AdministrationId = 'oral' | 'iv_arm' | 'pulmonary_circuit' | 'systemic_circuit';
+
+export type AdministrationId =
+  | 'oral'
+  | 'iv_arm'
+  | 'pulmonary_circuit'
+  | 'systemic_circuit'
+  | 'sublingual'
+  | 'inhaled';
+
 export type TargetRegionId =
   | 'left_temple'
   | 'left_knee'
   | 'left_heart'
   | 'right_kidney'
   | 'head_vessels'
-  | 'cerebral_capillary';
+  | 'cerebral_capillary'
+  | 'coronary_myocardium'
+  | 'right_index_finger'
+  | 'left_big_toe'
+  | 'stomach'
+  | 'spleen'
+  | 'pancreas'
+  | 'left_eye';
 
 export type ManeuverIconKind =
   | 'straight'
@@ -54,11 +77,17 @@ export interface AnatomicalNode {
   y: number;
   kind: 'organ' | 'chamber' | 'junction' | 'capillary_bed' | 'entry' | 'target' | 'work';
   side?: 'left' | 'right';
+  region?: BodyRegionId;
   chestDetail?: boolean;
   organId?: string;
   /** Standard ontology IDs grounded in HuBMAP HRA-VCCF / UBERON / FMA */
   uberonId?: string;
   fmaId?: string;
+  /** Searchable Chinese/English/colloquial/symptom aliases for free-form O/D input */
+  aliases?: string[];
+  searchable?: boolean;
+  popularity?: number;
+  diameterMm?: number;
   summaryStory: string;
   summaryAnatomy: string;
   physiologyNote?: string;
@@ -80,12 +109,34 @@ export interface VesselEdge {
   pts: Pt[];
   physiologicalLengthCm: number;
   nominalSpeedCmps: number;
+  diameterMm?: number;
   traffic: TrafficKind;
   allowedCarriers: CarrierId[];
   uberonId?: string;
   fmaId?: string;
+  vccfVesselName?: string;
   evidenceIds: string[];
   reviewStatus: 'approved' | 'draft';
+}
+
+export interface CatalogOrgan {
+  id: string;
+  nameZh: string;
+  storyNameZh: string;
+  nameEn: string;
+  region: BodyRegionId;
+  uberonId: string;
+  fmaId?: string;
+  /** Default anatomical node used when user clicks "设为起点" / "设为终点" on this organ */
+  primaryNodeId: string;
+  x: number;
+  y: number;
+  color: string;
+  summaryStory: string;
+  summaryAnatomy: string;
+  fact: string;
+  aliases: string[];
+  evidenceIds: string[];
 }
 
 export interface CatalogEvidence {
@@ -108,7 +159,7 @@ export interface CatalogSubstance {
   allowedAdministrations: AdministrationId[];
   allowedTargets: TargetRegionId[];
   color: string;
-  icon: 'pill' | 'rbc' | 'syringe' | 'coffee';
+  icon: 'pill' | 'rbc' | 'syringe' | 'coffee' | 'heart' | 'sugar';
 }
 
 export interface CatalogCarrier {
@@ -150,7 +201,9 @@ export interface CatalogPresetSummary {
   subtitleAnatomy: string;
   substanceId: SubstanceId;
   carrierId: CarrierId;
-  administration: AdministrationId;
+  administration: AdministrationId | 'custom_node';
+  originNodeId?: string;
+  destinationNodeId?: string;
   targetId: TargetRegionId;
   totalCm: number;
   totalTauS: number;
@@ -158,9 +211,17 @@ export interface CatalogPresetSummary {
   accentColor: string;
 }
 
+export interface AtlasStats {
+  nodeCount: number;
+  edgeCount: number;
+  organCount: number;
+  vccfVesselCount: number;
+}
+
 export interface CatalogResponse {
   versions: VersionStamp;
   disclaimer: string;
+  atlasStats: AtlasStats;
   contentPacks: Array<{
     id: ContentPackId;
     nameZh: string;
@@ -173,7 +234,9 @@ export interface CatalogResponse {
   targets: CatalogTarget[];
   presets: CatalogPresetSummary[];
   evidences: Record<string, CatalogEvidence>;
+  organs: CatalogOrgan[];
   nodes: AnatomicalNode[];
+  edges: VesselEdge[];
 }
 
 export interface RouteControlPoint {
@@ -216,6 +279,7 @@ export interface ResolvedRouteSegment {
   tau1: number;
   durationMs: number;
   lengthCm: number;
+  diameterMm?: number;
   uberonId?: string;
   fmaId?: string;
 }
@@ -285,9 +349,22 @@ export interface BookingMeta {
   arrivalWaitNote?: string;
 }
 
+export interface RoutePhysiologySummary {
+  passesLiverFirstPass: boolean;
+  passesPulmonaryLoop: boolean;
+  passesHeart: boolean;
+  passesCoronary: boolean;
+  passesBrainBBB: boolean;
+  passesKidney: boolean;
+  isRoundTrip: boolean;
+  vesselCount: number;
+  organStops: string[];
+}
+
 export interface ResolvedTrip {
   routeId: string;
   presetId?: string;
+  routeKind?: 'preset' | 'custom_combo' | 'point_to_point';
   status: 'supported';
   contentPack: ContentPackId;
   versions: VersionStamp;
@@ -298,9 +375,11 @@ export interface ResolvedTrip {
   subtitleAnatomy: string;
   substanceId: SubstanceId;
   carrierId: CarrierId;
-  administration: AdministrationId;
+  administration: AdministrationId | 'custom_node';
   originNodeId: string;
-  targetId: TargetRegionId;
+  destinationNodeId: string;
+  targetId: string;
+  routeSummary: RoutePhysiologySummary;
   booking: BookingMeta;
   geometry: {
     controlPoints: RouteControlPoint[];
@@ -344,7 +423,8 @@ export type UnsupportedReasonCode =
   | 'CELL_CANNOT_CROSS_EPITHELIUM'
   | 'BARRIER_NOT_VERIFIED'
   | 'ROUTE_NOT_PHYSIOLOGICAL'
-  | 'CONTENT_NOT_REVIEWED';
+  | 'CONTENT_NOT_REVIEWED'
+  | 'NODE_NOT_FOUND';
 
 export interface UnsupportedRouteResponse {
   status: 'unsupported';
@@ -369,12 +449,45 @@ export interface ResolveRouteRequest {
   graphVersion?: string;
 }
 
+export interface PlanRouteRequest {
+  originNodeId: string;
+  destinationNodeId: string;
+  substanceId?: SubstanceId;
+  carrierId?: CarrierId;
+  mode?: DisplayMode;
+  allowRoundTrip?: boolean;
+  graphVersion?: string;
+}
+
+export interface SearchNodeResult {
+  nodeId: string;
+  nameZh: string;
+  storyNameZh: string;
+  nameEn: string;
+  kind: AnatomicalNode['kind'];
+  region?: BodyRegionId;
+  organId?: string;
+  uberonId?: string;
+  fmaId?: string;
+  aliases: string[];
+  matchedAlias?: string;
+  score: number;
+}
+
+export interface SearchResponse {
+  query: string;
+  total: number;
+  results: SearchNodeResult[];
+}
+
 export interface CreateShareRequest {
   presetId?: string;
+  originNodeId?: string;
+  destinationNodeId?: string;
   substanceId: SubstanceId;
   carrierId: CarrierId;
-  administration: AdministrationId;
-  targetId: TargetRegionId;
+  administration?: AdministrationId | 'custom_node';
+  targetId?: string;
   mode: DisplayMode;
   speed: number;
   rating?: number;
@@ -392,7 +505,7 @@ export interface ShareRecord {
 }
 
 export interface TelemetryEvent {
-  type: 'trip_start' | 'trip_complete' | 'poster_export' | 'share_create' | 'station_click' | 'mode_switch';
+  type: 'trip_start' | 'trip_complete' | 'poster_export' | 'share_create' | 'station_click' | 'mode_switch' | 'custom_plan';
   presetId?: string;
   routeId?: string;
   mode?: DisplayMode;

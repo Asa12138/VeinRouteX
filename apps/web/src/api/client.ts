@@ -1,14 +1,22 @@
 import type {
   CatalogResponse,
   CreateShareRequest,
+  PlanRouteRequest,
   PopularStatsResponse,
   ResolveRouteRequest,
   ResolveRouteResponse,
   ResolvedTrip,
+  SearchResponse,
   ShareRecord,
   TelemetryEvent,
 } from '@vein-taxi/contracts';
-import { getCatalog as localGetCatalog, getPresetTrip as localGetPresetTrip, resolveRoute as localResolveRoute } from '@vein-taxi/route-engine';
+import {
+  getCatalog as localGetCatalog,
+  getPresetTrip as localGetPresetTrip,
+  planPointToPointRoute as localPlanPointToPointRoute,
+  resolveRoute as localResolveRoute,
+  searchAnatomicalNodes as localSearchAnatomicalNodes,
+} from '@vein-taxi/route-engine';
 
 export interface ApiStatus {
   mode: 'api' | 'offline_fallback';
@@ -59,6 +67,27 @@ export async function resolveCustomRoute(req: ResolveRouteRequest): Promise<Reso
   }
 }
 
+export async function planCustomPointToPointRoute(req: PlanRouteRequest): Promise<ResolveRouteResponse> {
+  try {
+    return await fetchJson<ResolveRouteResponse>('/v1/routes/plan', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    });
+  } catch {
+    return localPlanPointToPointRoute(req);
+  }
+}
+
+export async function searchAnatomicalLocations(query: string, limit = 16): Promise<SearchResponse> {
+  try {
+    return await fetchJson<SearchResponse>(
+      `/v1/search?q=${encodeURIComponent(query)}&limit=${encodeURIComponent(String(limit))}`,
+    );
+  } catch {
+    return localSearchAnatomicalNodes(query, limit);
+  }
+}
+
 export async function createShareLink(req: CreateShareRequest): Promise<ShareRecord> {
   try {
     return await fetchJson<ShareRecord>('/v1/shares', {
@@ -70,9 +99,9 @@ export async function createShareLink(req: CreateShareRequest): Promise<ShareRec
     const record: ShareRecord = {
       code,
       createdAt: new Date().toISOString(),
-      versions: { graphVersion: '1.0.0', modelVersion: '1.0.0', contentVersion: '1.0.0' },
+      versions: { graphVersion: '2.0.0', modelVersion: '2.0.0', contentVersion: '2.0.0' },
       payload: req,
-      routeId: req.presetId ?? `${req.substanceId}-${req.targetId}`,
+      routeId: req.presetId ?? `${req.originNodeId ?? req.substanceId}-${req.destinationNodeId ?? req.targetId ?? 'custom'}`,
       titleStory: '本地分享行程',
       titleAnatomy: '本地分享行程',
     };
