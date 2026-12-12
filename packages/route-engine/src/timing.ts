@@ -1,0 +1,82 @@
+import type { ResolvedTrip, RouteControlPoint, VesselEdge, CatalogPresetSummary, TrafficRange } from '@vein-taxi/contracts';
+import { createSimulationModel } from '@vein-taxi/simulation';
+import { originalPoints, originalSimulation } from './temple-v3';
+
+function cumulative(weights: number[], total: number) {
+  const sum = weights.reduce((a, b) => a + b, 0);
+  let pos = 0;
+  return [0, ...weights.map(w => ((pos += w) / sum) * total)];
+}
+
+function dynamicTimeline(edges: VesselEdge[], totalTauS: number) {
+  const distances = edges.map(e => e.pts.slice(1).map(([x, y], i) => Math.hypot(x - e.pts[i][0], y - e.pts[i][1])));
+  // Short capillary/tissue segments still need visible map progress.
+  const us = cumulative(distances.map(ds => Math.max(65, ds.reduce((a, b) => a + b, 0))), 1);
+  const times = cumulative(edges.map(e => Math.max(0.25, e.physiologicalLengthCm / e.nominalSpeedCmps)), totalTauS);
+  const controlPoints: RouteControlPoint[] = [];
+  const simulation: ResolvedTrip['simulation'] = { speedKeys: [], uKnots: [], landmarksTau: { arrive: totalTauS }, ratePlan: [[0, 1]] };
+  for (const [i, e] of edges.entries()) {
+    const local = cumulative(distances[i], 1);
+    for (const [j, [x, y]] of e.pts.slice(0, -1).entries()) {
+      controlPoints.push({ x, y, t: us[i] + (us[i + 1] - us[i]) * local[j], nodeId: j === 0 ? e.from : undefined });
+    }
+    simulation.speedKeys.push([(times[i] + times[i + 1]) / 2, e.nominalSpeedCmps]);
+  }
+  const last = edges.at(-1)!;
+  const [x, y] = last.pts.at(-1)!;
+  controlPoints.push({ x, y, t: 1, nodeId: last.to });
+  simulation.speedKeys.unshift([0, edges[0].nominalSpeedCmps]);
+  simulation.speedKeys.push([totalTauS, last.nominalSpeedCmps]);
+  us.forEach((u, i) => {
+    simulation.uKnots.push([times[i], u]);
+    simulation.landmarksTau[edges[i]?.from ?? last.to] = times[i];
+  });
+  return { controlPoints, simulation };
+}
+
+export function buildTimeline(edges: VesselEdge[], preset?: CatalogPresetSummary) {
+  const totalCm = preset?.totalCm ?? Math.round(edges.reduce((s, e) => s + e.physiologicalLengthCm, 0) * 100) / 100;
+  const totalTauS = preset?.totalTauS ?? Math.ceil(edges.reduce((s, e) => s + e.physiologicalLengthCm / e.nominalSpeedCmps, 0));
+  const classic = preset?.id === 'ibu-temple-v1';
+  const { controlPoints, simulation } = classic ? { controlPoints: originalPoints, simulation: originalSimulation }
+    : dynamicTimeline(edges, totalTauS);
+  const model = createSimulationModel(simulation, totalCm, totalTauS);
+  function tauAt(u: number) {
+    if (u === 0 || u === 1) return u * totalTauS;
+    // v3 omits two intermediate station times (ivc and ascending). Invert the original spline.
+    let lo = 0, hi = totalTauS;
+    for (let i = 0; i < 48; i++) {
+      const mid = (lo + hi) / 2;
+      if (model.mapUAtTau(mid) < u) lo = mid;
+      else hi = mid;
+    }
+    return hi;
+  }
+  const anchors = controlPoints.filter(p => p.nodeId).map(({ t: u, nodeId }) =>
+    ({ nodeId: nodeId!, u, tau: simulation.landmarksTau[nodeId!] ?? tauAt(u) }));
+  const segments: ResolvedTrip['segments'] = edges.map((e, i) => {
+    const { u: u0, tau: tau0 } = anchors[i], { u: u1, tau: tau1 } = anchors[i + 1];
+    const traffic = !classic && e.traffic === 'work' ? 'smooth' : e.traffic;
+    return {
+      edgeId: e.id, fromNodeId: e.from, toNodeId: e.to, nameZh: e.nameZh, storyNameZh: e.storyNameZh,
+      kind: e.kind, circulation: e.circulation, oxygenated: e.oxygenated, traffic, u0, u1, tau0, tau1,
+      durationMs: Math.round(tau1 * 1000) - Math.round(tau0 * 1000), lengthCm: model.distAt(tau1) - model.distAt(tau0),
+      uberonId: e.uberonId, fmaId: e.fmaId
+    };
+  });
+  const trafficRanges: TrafficRange[] = [];
+  const cuts: Record<string, [number, TrafficRange['kind']]> = {
+    villi: [0.04, 'smooth'], pulmonary_trunk: [0.409, 'slow'], lung_capillary: [0.44, 'smooth'], bifurcation: [0.733, 'smooth'],
+  };
+  for (const { u0, u1, traffic: kind, edgeId, fromNodeId } of segments) {
+    const cut = classic && cuts[fromNodeId];
+    if (cut) trafficRanges.push({ u0, u1: cut[0], kind, edgeId }, { u0: cut[0], u1, kind: cut[1], edgeId });
+    else trafficRanges.push({ u0, u1, kind, edgeId });
+  }
+  return {
+    anchors, simulation, segments, geometry: {
+      controlPoints, totalCm, totalTauS, trafficRanges,
+      peakSpeedCmps: model.peakSpeedCmps, avgSpeedCmps: model.avgSpeedCmps
+    }
+  };
+}
