@@ -98,6 +98,38 @@ button:active {
     max-height: calc(100vh - 238px) !important;
   }
 }
+.engine-status {
+  font-size: 10px;
+  padding: 1.5px 6px;
+  border-radius: 999px;
+  background: rgba(30, 201, 115, 0.16);
+  color: #6ee7b7;
+}
+.github-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 32px;
+  min-width: 32px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid #405579;
+  background: #121a2ce6;
+  color: #e0ecff;
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+}
+.github-link:hover { background: #213552; border-color: #7fc0ff; }
+.github-link:focus-visible { outline: 2px solid #7fc0ff; outline-offset: 2px; }
+@media (max-width: 460px) {
+  .web-planner .atlas-counts { display: none; }
+}
+@media (max-width: 380px) {
+  .github-link { padding: 0; }
+  .github-link span { display: none; }
+}
 @media (max-width: 400px) {
   .engine-status { display: none; }
   .booking-drawer > div:first-child button { padding-inline: 5px !important; font-size: 11px !important; white-space: nowrap; }

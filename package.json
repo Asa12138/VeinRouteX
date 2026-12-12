@@ -6,16 +6,12 @@
   "description": "血管打车 VeinRouteX · 人体循环交互沙盒与教学演示平台",
   "scripts": {
     "dev": "pnpm --filter @vein-taxi/web dev",
-    "dev:api": "pnpm --filter @vein-taxi/api dev",
-    "dev:web": "pnpm --filter @vein-taxi/web dev",
     "build": "pnpm --filter @vein-taxi/web build",
     "build:minitool": "pnpm --filter @vein-taxi/web exec vite build --mode minitool --config minitool/vite.config.mjs && python3 apps/web/minitool/package.py",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck"
   },
   "devDependencies": {
-    "concurrently": "^9.1.2",
-    "tsx": "^4.19.3",
     "typescript": "^5.8.2",
     "vitest": "^3.1.1"
   }

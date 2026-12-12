@@ -1,7 +1,4 @@
-/**
- * Frozen shared contracts for VeinRouteX (血管打车) V2 Whole-Body Atlas Monorepo.
- * Shared across @vein-taxi/anatomy, route-engine, simulation, storytelling, content, api, and web.
- */
+/** Shared types for the atlas, route engine and interactive map. */
 
 export type ContentPackId = 'circulation_basic' | 'pharma_special';
 export type DisplayMode = 'story' | 'anatomy';
@@ -478,49 +475,4 @@ export interface SearchResponse {
   query: string;
   total: number;
   results: SearchNodeResult[];
-}
-
-export interface CreateShareRequest {
-  presetId?: string;
-  originNodeId?: string;
-  destinationNodeId?: string;
-  substanceId: SubstanceId;
-  carrierId: CarrierId;
-  administration?: AdministrationId | 'custom_node';
-  targetId?: string;
-  mode: DisplayMode;
-  speed: number;
-  rating?: number;
-  note?: string;
-}
-
-export interface ShareRecord {
-  code: string;
-  createdAt: string;
-  versions: VersionStamp;
-  payload: CreateShareRequest;
-  routeId: string;
-  titleStory: string;
-  titleAnatomy: string;
-}
-
-export interface TelemetryEvent {
-  type: 'trip_start' | 'trip_complete' | 'poster_export' | 'share_create' | 'station_click' | 'mode_switch' | 'custom_plan';
-  presetId?: string;
-  routeId?: string;
-  mode?: DisplayMode;
-  stationId?: string;
-  timestamp: string;
-}
-
-export interface EventBatchRequest {
-  events: TelemetryEvent[];
-}
-
-export interface PopularStatsResponse {
-  totalTripsStarted: number;
-  totalTripsCompleted: number;
-  totalPostersExported: number;
-  totalSharesCreated: number;
-  topPresets: Array<{ presetId: string; count: number }>;
 }

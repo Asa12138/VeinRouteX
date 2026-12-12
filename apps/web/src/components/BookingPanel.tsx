@@ -9,6 +9,7 @@ import {
   Crosshair,
   Delete,
   Dices,
+  Github,
   Layers,
   Map as MapIcon,
   Presentation,
@@ -242,7 +243,7 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
     <>
       {/* Top Floating Brand + Interactive Origin / Destination Planner */}
       {phase === 'booking' && (
-        <div ref={planner} className="booking-panel"
+        <div ref={planner} className={isMini ? "booking-panel" : "booking-panel web-planner"}
           style={{
             position: 'fixed',
             top: 10,
@@ -275,20 +276,23 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
               <span className="atlas-counts" style={{ fontSize: 10.5, color: '#7fc0ff', fontWeight: 700 }}>
                 {catalog.atlasStats.nodeCount}站·{catalog.atlasStats.edgeCount}血管
               </span>
-              <span className="engine-status"
-                style={{
-                  fontSize: 10,
-                  padding: '1.5px 6px',
-                  borderRadius: 999,
-                  background: 'rgba(30, 201, 115, 0.16)',
-                  color: '#6ee7b7',
-                }}
-              >
-                本地计算
-              </span>
+              {isMini && <span className="engine-status">本地计算</span>}
             </div>
+            {!isMini && (
+              <a
+                className="github-link"
+                href="https://github.com/Asa12138/VeinRouteX"
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="返回 GitHub 仓库（新标签页）"
+                title="返回 GitHub 仓库"
+              >
+                <Github size={16} aria-hidden="true" />
+                <span>GitHub</span>
+              </a>
+            )}
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginLeft: 'auto', whiteSpace: 'nowrap' }}>
               <button
                 onClick={onToggleMode}
                 style={{
