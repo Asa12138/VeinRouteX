@@ -33,6 +33,7 @@ import type {
 import { formatDistance } from '@vein-taxi/simulation';
 import { searchAnatomicalNodes } from '@vein-taxi/route-engine';
 import type { AppPhase, MapLayers } from './VascularMapView';
+import { version as appVersion } from '../../../../package.json';
 import { isMini } from '../minitool/platform';
 import { sfx } from '../utils/sound';
 
@@ -260,23 +261,12 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
         >
           {/* Brand + Quick controls row */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, pointerEvents: 'auto' }}>
-            <div
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 7,
-                padding: '5px 11px',
-                borderRadius: 999,
-                background: 'rgba(13, 19, 34, 0.9)',
-                border: '1px solid rgba(140, 175, 240, 0.24)',
-                backdropFilter: 'blur(12px)',
-              }}
-            >
-              <span style={{ fontSize: 13, fontWeight: 800, color: '#ffffff' }}>血管打车</span>
-              <span className="atlas-counts" style={{ fontSize: 10.5, color: '#7fc0ff', fontWeight: 700 }}>
+            <div className="app-brand">
+              <strong>血管打车</strong>
+              <span className="app-version">v{appVersion}</span>
+              <span className="atlas-counts">
                 {catalog.atlasStats.nodeCount}站·{catalog.atlasStats.edgeCount}血管
               </span>
-              {isMini && <span className="engine-status">本地计算</span>}
             </div>
             {!isMini && (
               <a

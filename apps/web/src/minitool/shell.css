@@ -28,6 +28,3 @@ body { -webkit-touch-callout: none; -webkit-user-select: none; }
   .booking-drawer > div:first-child button { padding-left: 5px !important; padding-right: 5px !important; }
 }
 .notice-dialog:not([open]) { display: none; }
-@media (max-width: 366px) {
-  .atlas-counts { display: none; }
-}
