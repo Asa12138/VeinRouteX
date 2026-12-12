@@ -1,0 +1,7 @@
+{
+  "name": "veinroutex",
+  "compatibility_date": "2026-06-01",
+  "assets": {
+    "directory": "./apps/web/dist"
+  }
+}

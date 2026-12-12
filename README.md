@@ -1,5 +1,7 @@
 # 血管打车 · VeinRouteX V2（全人体闭环图谱版）
 
+[在线体验血管打车](https://veinroutex.bfzede.workers.dev/)
+
 **Asa的AI Lab · 006 期「布洛芬血管打车」全人体互动导航沙盒**
 
 基于 **HuBMAP HRA-VCCF** 开源人体血管参考数据构建的全身闭环血管导航游戏：支持查看全身 18+ 器官与 177 条有向动静脉血管，自由输入任意起点与目的地（支持中文/英文/症状搜索、地图点选、互换起终点与随机盲盒），体验真实生理路径的「血管打车」与高清行程海报分享。
@@ -31,18 +33,22 @@
 ## 本地启动
 
 ```bash
-cd "/Users/asa/Documents/ChatGPT/小游戏/血管打车-VeinTaxi"
-pnpm install
+git clone https://github.com/Asa12138/VeinRouteX.git
+cd VeinRouteX
+pnpm install --frozen-lockfile
 pnpm dev
 ```
 
 打开 http://localhost:5173 。网页在浏览器中完成站点检索、路线计算、播放、评分和海报生成，不发送统计事件。
 
-## Cloudflare Pages 静态部署
+## Cloudflare Workers 静态部署
 
-在仓库根目录运行 `pnpm build`。只上传 `apps/web/dist` 的内容，确保根目录是 `index.html` 和 `assets/`。不需要 Functions、数据库、API 地址或环境变量。
+在 Cloudflare 的 Workers & Pages 中打开已有 Worker `veinroutex`，进入 **Settings → Builds → Connect**，选择 GitHub 仓库 `Asa12138/VeinRouteX`。生产分支填 `main`，根目录保留仓库根目录，构建命令填 `pnpm build`，部署命令填 `npx wrangler deploy`。
 
-- [直接上传](https://developers.cloudflare.com/pages/get-started/direct-upload/)可拖入构建目录或 ZIP。要持续自动部署，建项目时选择 Git 集成，构建命令为 `pnpm build`，输出目录为 `apps/web/dist`。
+连接后，每次推送到 `main` 都会触发构建。根目录的 [wrangler.jsonc](wrangler.jsonc) 指定只发布 `apps/web/dist` 里的静态文件。可在 Deployments 中核对部署记录。手动上传时也使用该目录，确保 `index.html` 和 `assets/` 位于站点根目录。
+
+## 链接分享
+
 - 精选路线链接使用 `?p=ibu-temple-v1`，自选路线使用 `?from=left_big_toe&to=right_index_finger&sub=iv_tracer&carrier=free_plasma`。另外保留模式、倍速和评分。用公开站点打开后复制链接即可跨设备重放，localhost 链接只能在本机使用。
 - 旧版 `?s=CODE` 仅可读取当前浏览器保存的本地记录。旧服务端短码和全站热度依赖后台，静态站不提供这两项。
 
