@@ -1,3 +1,4 @@
+import { isMini } from '../minitool/platform';
 import React from 'react';
 import { BookOpen, ExternalLink, Flag, MapPin, Navigation, X } from 'lucide-react';
 import type {
@@ -111,6 +112,8 @@ export const InspectorSheet: React.FC<InspectorSheetProps> = ({
         right: 16,
         bottom: 16,
         maxWidth: 460,
+        maxHeight: '90%',
+        overflowY: 'auto',
         margin: '0 auto',
         zIndex: 90,
         background: 'rgba(15, 22, 38, 0.97)',
@@ -318,6 +321,7 @@ export const InspectorSheet: React.FC<InspectorSheetProps> = ({
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
             {evidenceList.slice(0, 4).map((ev) => (
+              isMini ? <span key={ev.id} style={{ color: '#93c5fd', fontSize: 12 }}>{ev.source} · {ev.title}</span> :
               <a
                 key={ev.id}
                 href={ev.url}

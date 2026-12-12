@@ -32,16 +32,19 @@ import {
 import { layoutCatalog, layoutTrip } from './data/atlasLayout';
 import { sfx } from './utils/sound';
 
+import { isMini } from './minitool/platform';
+
+function readViewport() {
+  const container = isMini ? document.getElementById('root') : null;
+  return { w: container?.clientWidth || window.innerWidth, h: container?.clientHeight || window.innerHeight };
+}
+
 const catalog = layoutCatalog(getCatalog());
 const organMap = new Map(catalog.organs.map(o => [o.id, o]));
 
 export const App: React.FC = () => {
-  const [viewport, setViewport] = useState({
-    w: typeof window !== 'undefined' ? window.innerWidth : 1280,
-    h: typeof window !== 'undefined' ? window.innerHeight : 800,
-  });
-
-  const [initial] = useState(() => readTrip(window.location.search, catalog));
+  const [viewport, setViewport] = useState(readViewport);
+  const [initial] = useState(() => readTrip(isMini ? '' : window.location.search, catalog));
   const [invalidLink, setInvalidLink] = useState(initial.invalid);
   const [trip, setTrip] = useState<ResolvedTrip>(() => layoutTrip(initial.trip));
   const [unsupportedError, setUnsupportedError] = useState<UnsupportedRouteResponse | null>(null);
@@ -104,9 +107,16 @@ export const App: React.FC = () => {
   const lastHeartCueRef = useRef<number>(0);
 
   useEffect(() => {
-    const onResize = () => setViewport({ w: window.innerWidth, h: window.innerHeight });
+    const onResize = () => setViewport(readViewport());
+    const observer = isMini && typeof ResizeObserver === 'function' ? new ResizeObserver(onResize) : null;
+    observer?.observe(document.getElementById('root')!);
     window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    window.addEventListener('minitoolresize', onResize);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('minitoolresize', onResize);
+    };
   }, []);
 
   useEffect(() => {
@@ -248,6 +258,11 @@ export const App: React.FC = () => {
     let lastTs = performance.now();
 
     const tick = (now: number) => {
+      if (isMini && (document.hidden || now - lastTs < 32)) {
+        if (document.hidden) lastTs = now;
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
       const dt = Math.min(0.08, (now - lastTs) / 1000);
       lastTs = now;
       const st = stateRef.current;

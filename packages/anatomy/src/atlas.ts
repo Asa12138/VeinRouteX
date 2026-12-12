@@ -151,7 +151,7 @@ export function extendAtlas(list: AnatomicalNode[]) {
     n.searchable = true;
     const rank = priority.indexOf(n.id);
     n.popularity = rank >= 0 ? 100-rank : n.kind === 'capillary_bed' ? 65 : n.kind === 'chamber' ? 60 : 30;
-    n.aliases = [...new Set([n.nameZh,n.nameEn,n.id.replaceAll('_',' '),...(extras[n.id]?.split(' ') ?? [])])];
+    n.aliases = [...new Set([n.nameZh,n.nameEn,n.id.split('_').join(' '),...(extras[n.id]?.split(' ') ?? [])])];
     const ref = reference(n.nameEn);
     n.diameterMm ??= ref?.diameterMm ?? fallbackMm[n.id] ?? (n.kind === 'chamber' ? 40 :
       n.kind === 'capillary_bed' || ['villi','walk','left_knee','temple','capillary'].includes(n.id) ? 0.008 :

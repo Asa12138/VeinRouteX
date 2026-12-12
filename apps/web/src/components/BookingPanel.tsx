@@ -32,6 +32,7 @@ import type {
 import { formatDistance } from '@vein-taxi/simulation';
 import { searchAnatomicalNodes } from '@vein-taxi/route-engine';
 import type { AppPhase, MapLayers } from './VascularMapView';
+import { isMini } from '../minitool/platform';
 import { sfx } from '../utils/sound';
 
 interface BookingPanelProps {
@@ -122,14 +123,20 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
     const a = planner.current;
     const b = drawer.current;
     if (!a || !b) return;
-    const observer = new ResizeObserver(() => {
+    const measure = () => {
       if (a.offsetHeight > window.innerHeight * 0.5) return;
-      onPanelsChange({ top: a.getBoundingClientRect().bottom, bottom: b.offsetHeight + 10 });
-    });
-    observer.observe(a);
-    observer.observe(b);
-    return () => observer.disconnect();
-  }, [phase, onPanelsChange]);
+      onPanelsChange({ top: a.offsetTop + a.offsetHeight, bottom: b.offsetHeight + 10 });
+    };
+    measure();
+    if (typeof ResizeObserver === 'function') {
+      const observer = new ResizeObserver(measure);
+      observer.observe(a);
+      observer.observe(b);
+      return () => observer.disconnect();
+    }
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [phase, onPanelsChange, drawerCollapsed, trip]);
   const [showLayerMenu, setShowLayerMenu] = useState(false);
   const [packFilter, setPackFilter] = useState<'all' | ContentPackId>('all');
   const [regionFilter, setRegionFilter] = useState<'all' | BodyRegionId>('all');
@@ -265,7 +272,7 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
               }}
             >
               <span style={{ fontSize: 13, fontWeight: 800, color: '#ffffff' }}>血管打车</span>
-              <span style={{ fontSize: 10.5, color: '#7fc0ff', fontWeight: 700 }}>
+              <span className="atlas-counts" style={{ fontSize: 10.5, color: '#7fc0ff', fontWeight: 700 }}>
                 {catalog.atlasStats.nodeCount}站·{catalog.atlasStats.edgeCount}血管
               </span>
               <span className="engine-status"
@@ -1237,7 +1244,10 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
               <span>直发</span>
             </button>
           </div>
-          <button className="notice-link" onClick={() => notice.current?.showModal()}>
+          <button className="notice-link" onClick={() => {
+            if (typeof notice.current?.showModal === 'function') notice.current.showModal();
+            else window.alert(catalog.disclaimer);
+          }}>
             仅供科普参考与娱乐，请查阅专业资料 <strong>免责声明 ›</strong>
           </button>
           <dialog ref={notice} className="notice-dialog" aria-label="免责声明">
@@ -1245,6 +1255,7 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
             <p>{catalog.disclaimer}</p>
             <strong>延伸阅读</strong>
             {Object.values(catalog.evidences).filter(e => ['circulation', 'heart', 'hra-vccf'].includes(e.id)).map(e => (
+              isMini ? <p key={e.id}>{e.source} · {e.title}</p> :
               <a key={e.id} href={e.url} target="_blank" rel="noopener noreferrer">{e.source} · {e.title} ↗</a>
             ))}
             <button onClick={() => notice.current?.close()}>关闭</button>

@@ -3,6 +3,7 @@ import { Check, Download, RotateCcw, Share2, Sparkles, Star, X } from 'lucide-re
 import type { DisplayMode, ResolvedTrip } from '@vein-taxi/contracts';
 import { formatDistance, formatSpeed } from '@vein-taxi/simulation';
 import { generateTripPosterDataUrl } from '../utils/poster';
+import { isMini, sendPoster } from '../minitool/platform';
 import { tripUrl } from '../utils/share';
 import { sfx } from '../utils/sound';
 
@@ -30,15 +31,36 @@ export const ArrivalModal: React.FC<ArrivalModalProps> = ({
   const [posterUrl, setPosterUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [showLink, setShowLink] = useState(false);
-  const shareUrl = tripUrl(window.location.href, trip, mode, speed, rating);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const shareUrl = isMini ? '' : tripUrl(window.location.href, trip, mode, speed, rating);
 
   const dist = formatDistance(trip.geometry.totalCm);
   const peak = formatSpeed(trip.geometry.peakSpeedCmps);
 
   const handleGeneratePoster = () => {
     sfx.tap();
-    const url = generateTripPosterDataUrl(trip, mode, rating);
-    setPosterUrl(url);
+    setMessage('');
+    try {
+      const url = generateTripPosterDataUrl(trip, mode, rating);
+      if (!url || url === 'data:,') throw new Error();
+      setPosterUrl(url);
+    } catch {
+      setMessage('海报生成失败，请重试或截屏保留行程。');
+    }
+  };
+
+  const handleMedia = async (action: 'save' | 'share') => {
+    if (!posterUrl || busy) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      setMessage(await sendPoster(posterUrl, action));
+    } catch {
+      setMessage('当前环境无法完成操作，可截屏保留海报。');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleDownloadPoster = () => {
@@ -76,7 +98,7 @@ export const ArrivalModal: React.FC<ArrivalModalProps> = ({
       }}
     >
       <div
-        className="animate-float-in"
+        className={isMini ? 'animate-float-in mini-receipt' : 'animate-float-in'}
         style={{
           width: '100%',
           maxWidth: 450,
@@ -202,6 +224,8 @@ export const ArrivalModal: React.FC<ArrivalModalProps> = ({
                 key={star}
                 onClick={() => {
                   sfx.tap();
+                  if (busy) return;
+                  setMessage('');
                   setCopied(false);
                   setPosterUrl(null);
                   onRate(star);
@@ -232,7 +256,8 @@ export const ArrivalModal: React.FC<ArrivalModalProps> = ({
               }}
             />
             <button
-              onClick={handleDownloadPoster}
+              disabled={busy}
+              onClick={isMini ? () => handleMedia('save') : handleDownloadPoster}
               style={{
                 width: '100%',
                 height: 42,
@@ -248,13 +273,14 @@ export const ArrivalModal: React.FC<ArrivalModalProps> = ({
               }}
             >
               <Download size={16} />
-              <span>下载高清 PNG 海报（发朋友圈 / 小红书）</span>
+              <span>{isMini ? '保存海报到相册' : '下载高清 PNG 海报（发朋友圈 / 小红书）'}</span>
             </button>
           </div>
         )}
 
         {/* Share URL Box */}
-        {showLink && (
+        {(busy || message) && <p role="status" style={{ color: '#334155', fontSize: 13 }}>{busy ? '正在处理海报…' : message}</p>}
+        {!isMini && showLink && (
           <div
             style={{
               marginTop: 12,
@@ -290,8 +316,9 @@ export const ArrivalModal: React.FC<ArrivalModalProps> = ({
         )}
 
         {/* Action Buttons */}
-        <div style={{ marginTop: 14, width: '100%', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+        <div style={{ marginTop: 14, width: '100%', display: 'grid', gridTemplateColumns: isMini && !posterUrl ? '1fr' : '1fr 1fr', gap: 8 }}>
           <button
+            disabled={busy}
             onClick={handleGeneratePoster}
             style={{
               height: 44,
@@ -310,8 +337,9 @@ export const ArrivalModal: React.FC<ArrivalModalProps> = ({
             <span>{posterUrl ? '刷新行程海报' : '生成行程海报'}</span>
           </button>
 
-          <button
-            onClick={handleCopyShare}
+          {(!isMini || posterUrl) && <button
+            disabled={busy}
+            onClick={isMini ? () => handleMedia('share') : handleCopyShare}
             style={{
               height: 44,
               borderRadius: 14,
@@ -326,8 +354,8 @@ export const ArrivalModal: React.FC<ArrivalModalProps> = ({
             }}
           >
             {copied ? <Check size={15} /> : <Share2 size={15} />}
-            <span>{copied ? '已复制链接' : '复制分享链接'}</span>
-          </button>
+            <span>{isMini ? '全屏分享海报' : copied ? '已复制链接' : '复制分享链接'}</span>
+          </button>}
         </div>
 
         <div style={{ marginTop: 8, width: '100%', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>

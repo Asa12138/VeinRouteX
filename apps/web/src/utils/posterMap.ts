@@ -129,7 +129,8 @@ export function paintTripMap(ctx: CanvasRenderingContext2D, trip: ResolvedTrip, 
   ctx.textAlign = 'left';
   ctx.fillStyle = '#071321eb';
   ctx.beginPath();
-  ctx.roundRect(split + 20, 20, 154, 44, 22);
+  if (typeof ctx.roundRect === 'function') ctx.roundRect(split + 20, 20, 154, 44, 22);
+  else ctx.rect(split + 20, 20, 154, 44);
   ctx.fill();
   ctx.fillStyle = '#d6edff';
   ctx.font = '700 22px "PingFang SC", sans-serif';

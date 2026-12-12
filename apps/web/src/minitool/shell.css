@@ -1,0 +1,33 @@
+html { touch-action: manipulation; }
+body { -webkit-touch-callout: none; -webkit-user-select: none; }
+@supports (padding-top: env(safe-area-inset-top)) {
+  :root { --device-top: env(safe-area-inset-top); --device-bottom: env(safe-area-inset-bottom); }
+}
+#root {
+  position: absolute;
+  transform: translateZ(0);
+  top: 0; right: 0; bottom: 0; left: 0;
+  width: auto; height: auto;
+  top: var(--host-top, var(--safe-area-inset-top, var(--device-top, 0px)));
+  bottom: calc(100% - var(--app-height, 100%) + var(--host-bottom, var(--safe-area-inset-bottom, var(--device-bottom, 0px))));
+  left: var(--gesture, 0px);
+}
+#root img { max-width: 100%; }
+#root input[type=text] { -webkit-user-select: text; }
+#root [style*="overflow-y: auto"] { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; min-height: 0; }
+#root .notice-dialog { width: 90%; max-width: 420px; max-height: 76vh; overflow-y: auto; }
+#root .booking-panel { max-height: 95%; overflow-y: auto; }
+#root .booking-drawer { overflow: hidden; }
+#root .booking-panel:not(.booking-drawer) > * { flex-shrink: 0; }
+#root .mini-receipt { max-height: 100% !important; }
+.mini-receipt > * { flex-shrink: 0; }
+.no-flex-gap [style*="display: flex"][style*="--space:"]:not([style*="flex-direction: column"]) > * + *,
+.no-flex-gap [style*="display: inline-flex"][style*="--space:"] > * + * { margin-left: var(--space); }
+.no-flex-gap [style*="flex-direction: column"][style*="--space:"] > * + * { margin-top: var(--space); }
+@media (max-width: 400px) {
+  .booking-drawer > div:first-child button { padding-left: 5px !important; padding-right: 5px !important; }
+}
+.notice-dialog:not([open]) { display: none; }
+@media (max-width: 366px) {
+  .atlas-counts { display: none; }
+}

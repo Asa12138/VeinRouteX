@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>血管打车 · 人体循环地图</title>
+  <style>
+    body{margin:0;background:#090d16;color:white;font-family:system-ui,sans-serif}
+    #loading{position:absolute;top:16%;left:8%;right:8%;text-align:center;color:#c4d2e8;font-size:14px}
+    #loading h1{color:white;font-size:26px;margin:14px 0}
+    #loading strong{display:block;background:#15243e;margin:24px auto;padding:18px;border-radius:18px;max-width:310px;color:#e3edff}
+    #loading small{display:block;margin-top:12px;color:#96a9c8}
+  </style>
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./boot.js"></script>
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <div id="root" aria-busy="true">
+    <main id="loading">
+      <svg width="66" height="66" viewBox="0 0 66 66" aria-hidden="true">
+        <path d="M12 46C12 24 54 42 54 19" stroke="#55d698" stroke-width="6" fill="none"/>
+        <circle cx="12" cy="49" r="8" fill="#55d698"/><circle cx="54" cy="16" r="8" fill="#ff6175"/>
+      </svg>
+      <h1>血管打车</h1>
+      选好起点和终点，跟着血流逛人体。
+      <strong>小肠绒毛站　→　左侧太阳穴</strong>
+      <p role="status">正在准备人体地图和 10 条精选路线…</p>
+      <small>若长时间没有进入，请退出小工具后重新打开。</small>
+      <small>仅供科普参考与娱乐，请查阅专业资料。</small>
+    </main>
+  </div>
+</body>
+</html>

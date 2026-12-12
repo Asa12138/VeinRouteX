@@ -35,7 +35,7 @@ function legacyPayload(code: string | null) {
 
 export function readTrip(search: string, catalog: CatalogResponse) {
   const params = new URLSearchParams(search);
-  const old = legacyPayload(params.get('s'));
+  const old = import.meta.env.MODE === 'minitool' ? undefined : legacyPayload(params.get('s'));
   const preset = old?.presetId ?? params.get('p');
   const from = old?.originNodeId ?? params.get('from');
   const to = old?.destinationNodeId ?? params.get('to');
