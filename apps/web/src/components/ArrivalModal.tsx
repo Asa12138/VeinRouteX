@@ -3,18 +3,15 @@ import { Check, Download, RotateCcw, Share2, Sparkles, Star, X } from 'lucide-re
 import type { DisplayMode, ResolvedTrip } from '@vein-taxi/contracts';
 import { formatDistance, formatSpeed } from '@vein-taxi/simulation';
 import { generateTripPosterDataUrl } from '../utils/poster';
+import { tripUrl } from '../utils/share';
 import { sfx } from '../utils/sound';
 
 interface ArrivalModalProps {
   trip: ResolvedTrip;
   mode: DisplayMode;
   rating: number;
-  shareUrl: string | null;
-  shareCode: string | null;
-  isSharing: boolean;
+  speed: number;
   onRate: (stars: number) => void;
-  onCreateShare: () => void;
-  onPosterExported: () => void;
   onReplay: () => void;
   onNewRide: () => void;
   onClose: () => void;
@@ -24,27 +21,24 @@ export const ArrivalModal: React.FC<ArrivalModalProps> = ({
   trip,
   mode,
   rating,
-  shareUrl,
-  shareCode,
-  isSharing,
+  speed,
   onRate,
-  onCreateShare,
-  onPosterExported,
   onReplay,
   onNewRide,
   onClose,
 }) => {
   const [posterUrl, setPosterUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [showLink, setShowLink] = useState(false);
+  const shareUrl = tripUrl(window.location.href, trip, mode, speed, rating);
 
   const dist = formatDistance(trip.geometry.totalCm);
   const peak = formatSpeed(trip.geometry.peakSpeedCmps);
 
   const handleGeneratePoster = () => {
     sfx.tap();
-    const url = generateTripPosterDataUrl(trip, mode, rating, shareCode);
+    const url = generateTripPosterDataUrl(trip, mode, rating);
     setPosterUrl(url);
-    onPosterExported();
   };
 
   const handleDownloadPoster = () => {
@@ -56,17 +50,14 @@ export const ArrivalModal: React.FC<ArrivalModalProps> = ({
   };
 
   const handleCopyShare = async () => {
-    if (!shareUrl) {
-      onCreateShare();
-      return;
-    }
+    setShowLink(true);
     try {
       await navigator.clipboard.writeText(shareUrl);
       setCopied(true);
       sfx.paySuccess();
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      // fallback
+      setCopied(false);
     }
   };
 
@@ -211,6 +202,8 @@ export const ArrivalModal: React.FC<ArrivalModalProps> = ({
                 key={star}
                 onClick={() => {
                   sfx.tap();
+                  setCopied(false);
+                  setPosterUrl(null);
                   onRate(star);
                 }}
                 style={{ background: 'transparent', padding: 2 }}
@@ -261,7 +254,7 @@ export const ArrivalModal: React.FC<ArrivalModalProps> = ({
         )}
 
         {/* Share URL Box */}
-        {shareUrl && (
+        {showLink && (
           <div
             style={{
               marginTop: 12,
@@ -277,7 +270,8 @@ export const ArrivalModal: React.FC<ArrivalModalProps> = ({
               gap: 8,
             }}
           >
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{shareUrl}</span>
+            <input aria-label="分享链接" readOnly value={shareUrl} onFocus={e => e.target.select()}
+              style={{ flex: 1, minWidth: 0, color: 'inherit', background: 'transparent', border: 0, userSelect: 'text' }} />
             <button
               onClick={handleCopyShare}
               style={{
@@ -317,8 +311,7 @@ export const ArrivalModal: React.FC<ArrivalModalProps> = ({
           </button>
 
           <button
-            onClick={shareUrl ? handleCopyShare : onCreateShare}
-            disabled={isSharing}
+            onClick={handleCopyShare}
             style={{
               height: 44,
               borderRadius: 14,
@@ -333,7 +326,7 @@ export const ArrivalModal: React.FC<ArrivalModalProps> = ({
             }}
           >
             {copied ? <Check size={15} /> : <Share2 size={15} />}
-            <span>{isSharing ? '生成中…' : copied ? '已复制短链' : shareUrl ? '复制分享短链' : '生成分享短链'}</span>
+            <span>{copied ? '已复制链接' : '复制分享链接'}</span>
           </button>
         </div>
 

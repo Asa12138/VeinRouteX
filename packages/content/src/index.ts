@@ -4,7 +4,7 @@ import type {
 } from '@vein-taxi/contracts';
 
 export const VERSIONS: VersionStamp = { graphVersion: '2.0.0', modelVersion: '2.0.0', contentVersion: '2.0.0' };
-export const DISCLAIMER = '本游戏用一条示意路线讲解循环。里程、速度、用时和 ATP 车费均为动画设定，不能用于估算药效、用药或诊断。';
+export const DISCLAIMER = '本游戏仅供科普参考与娱乐。人体结构和血流路线经过简化，里程、流速和用时均为模拟值，不能作为诊断或用药依据。学习请查阅专业资料，健康问题请咨询医生或药师。';
 export const CONTENT_PACKS: CatalogResponse['contentPacks'] = [
   { id: 'circulation_basic', nameZh: '循环基础', description: '跟着红细胞和示踪剂认识肺循环与体循环。', enabledByDefault: true },
   { id: 'pharma_special', nameZh: '分子旅行', description: '从小肠出发，看布洛芬和咖啡因如何随血流分布。', enabledByDefault: true },

@@ -278,6 +278,7 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
   const wW = (px: number) => px / Math.max(0.06, s);
   const isNav = phase === 'navigating' || phase === 'arrived';
   const navU = isNav ? u : 0;
+  const crossing = trip.geometry.pulmonaryCrossing;
   const carArc = routeGeom.arcAtU(navU);
   const walkU = trip.geometry.walkStartU ?? 1.01;
   const inWalk = isNav && navU >= walkU - 0.005;
@@ -347,8 +348,11 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
     }
   }
 
-  const routeW = wW(isNav ? 15 : 10.5);
-  const casingW = routeW + wW(6);
+  const overview = !isNav && s < 0.28;
+  const ink = overview ? clamp(s * 2.6, 0.24, 0.68) : 1;
+  const pinScale = overview ? 0.58 : isNav ? 0.85 : 1;
+  const routeW = wW(isNav ? 15 : overview ? 4.5 : 10.5);
+  const casingW = routeW + wW(6 * ink);
   const routeFlowOffset = -((clockSec * 240) % 600);
   const transform = `translate(${PW / 2} ${PH_UP}) scale(${s.toFixed(5)}) rotate(${cam.rot.toFixed(3)}) translate(${(-cam.cx).toFixed(2)} ${(-cam.cy).toFixed(2)})`;
 
@@ -387,14 +391,18 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest('[data-interactive-pin="true"]')) return;
     dragRef.current = { active: true, x: e.clientX, y: e.clientY, moved: false };
-    e.currentTarget.setPointerCapture(e.pointerId);
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragRef.current.active) return;
     const dx = e.clientX - dragRef.current.x;
     const dy = e.clientY - dragRef.current.y;
-    if (Math.hypot(dx, dy) > 3) dragRef.current.moved = true;
+    // Preserve taps on SVG organs. Capture only once a drag actually begins.
+    if (!dragRef.current.moved) {
+      if (Math.hypot(dx, dy) <= 3) return;
+      dragRef.current.moved = true;
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }
     dragRef.current.x = e.clientX;
     dragRef.current.y = e.clientY;
     const worldDelta = screenDeltaToWorldDelta(cam, -dx, -dy);
@@ -519,7 +527,7 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
 
             <g transform={transform}>
               {/* Full-body silhouette */}
-              <Silhouette fill="#273659" stroke="#273659" sw={wW(4.5)} />
+              <Silhouette fill="#273659" stroke="#54739a" sw={wW(overview ? 2.6 : 4.5)} />
               <Silhouette fill="url(#vtBodyFill)" />
 
               {/* Skeletal & musculoskeletal guide lines */}
@@ -550,8 +558,8 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
                 <>
                   <circle cx={HEART_CENTER.x} cy={HEART_CENTER.y} r={300} fill="url(#vtGlowRed)" opacity={0.14 + 0.08 * lub + 0.04 * dub} />
                   <circle cx={LIVER_CENTER.x} cy={LIVER_CENTER.y} r={250} fill="url(#vtGlowViolet)" opacity={0.22} />
-                  <circle cx={265} cy={1655} r={210} fill="url(#vtGlowCyan)" opacity={0.12 + 0.06 * breathe} />
-                  <circle cx={815} cy={1655} r={210} fill="url(#vtGlowCyan)" opacity={0.12 + 0.06 * breathe} />
+                  <circle cx={265} cy={1275} r={210} fill="url(#vtGlowCyan)" opacity={0.12 + 0.06 * breathe} />
+                  <circle cx={815} cy={1275} r={210} fill="url(#vtGlowCyan)" opacity={0.12 + 0.06 * breathe} />
                   <circle cx={540} cy={300} r={280} fill="url(#vtGlowViolet)" opacity={0.12} />
                 </>
               )}
@@ -604,7 +612,7 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
                     {[0, 1, 2, 3].map((i) => (
                       <path
                         key={i}
-                        d={`M ${414 + i * 8} ${2820 + i * 58} C 470 ${2782 + i * 58}, 596 ${2858 + i * 58}, ${644 - i * 10} ${2812 + i * 58}`}
+                        d={`M ${414 + i * 8} ${2074 + i * 39} C 470 ${2048 + i * 39}, 596 ${2100 + i * 39}, ${644 - i * 10} ${2068 + i * 39}`}
                         fill="none"
                         stroke="rgba(170, 215, 130, 0.22)"
                         strokeWidth={wW(1.8)}
@@ -748,7 +756,7 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
                       strokeWidth={organWidth('heart', 1.9)}
                     />
                     <path
-                      d="M 546 1581 C 536 1659 552 1764 604 1833 M 412 1696 C 456 1688 514 1685 545 1697 C 587 1682 635 1662 687 1655"
+                      d="M 546 1221 C 536 1299 552 1404 604 1473 M 412 1336 C 456 1328 514 1325 545 1337 C 587 1322 635 1302 687 1295"
                       fill="none"
                       stroke="rgba(255, 180, 195, 0.38)"
                       strokeWidth={wW(1.5)}
@@ -862,7 +870,7 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
                     d={item.d}
                     stroke="#0b101b"
                     strokeOpacity={0.85}
-                    strokeWidth={wW(item.baseWidth + 3.0)}
+                    strokeWidth={wW((item.baseWidth + 3) * ink)}
                   />
                 ))}
                 {visibleEdges.map((item) => (
@@ -871,7 +879,7 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
                     d={item.d}
                     stroke={item.color}
                     strokeOpacity={item.edge.major ? 0.9 : 0.72}
-                    strokeWidth={wW(item.baseWidth)}
+                    strokeWidth={wW(item.baseWidth * ink)}
                     strokeDasharray={item.edge.kind === 'tissue' ? `${wW(4)} ${wW(6)}` : undefined}
                   />
                 ))}
@@ -884,7 +892,7 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
                     key={i}
                     cx={m.x.toFixed(1)}
                     cy={m.y.toFixed(1)}
-                    r={wW(6.8 * m.r)}
+                    r={wW(6.8 * m.r * ink)}
                     fill={
                       m.tone === 'portal'
                         ? 'url(#vtMotePortal)'
@@ -994,7 +1002,7 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
                   <path
                     d={routeGeom.pathSlice(walkU, 1)}
                     stroke={TRAFFIC_COLOR.walk}
-                    strokeWidth={wW(8)}
+                    strokeWidth={wW(8 * ink)}
                     strokeDasharray={`0 ${wW(15)}`}
                     strokeLinecap="round"
                   />
@@ -1011,38 +1019,27 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
                   <path
                     d={routeGeom.pathSlice(walkU, navU)}
                     stroke="#7b8599"
-                    strokeWidth={wW(8)}
+                    strokeWidth={wW(8 * ink)}
                     strokeDasharray={`0 ${wW(15)}`}
                   />
                 )}
 
-                {trip.geometry.pulmonaryCrossing && (
-                  <>
-                    <path
-                      d={routeGeom.pathSlice(
-                        trip.geometry.pulmonaryCrossing.fromU,
-                        trip.geometry.pulmonaryCrossing.toU,
-                      )}
-                      stroke="#0e1927"
-                      strokeWidth={routeW + wW(8)}
-                      strokeLinecap="butt"
-                    />
-                    <path
-                      d={routeGeom.pathSlice(
-                        trip.geometry.pulmonaryCrossing.fromU,
-                        trip.geometry.pulmonaryCrossing.toU,
-                      )}
-                      stroke={
-                        navU > trip.geometry.pulmonaryCrossing.toU
-                          ? '#7b8599'
-                          : showTrafficColors
-                            ? TRAFFIC_COLOR.smooth
-                            : '#38bdf8'
-                      }
-                      strokeWidth={routeW}
-                      strokeLinecap="butt"
-                    />
-                  </>
+                {crossing && (
+                  <g strokeLinecap="butt">
+                    <path d={routeGeom.pathSlice(crossing.fromU, crossing.toU)}
+                      stroke="#0e1927" strokeWidth={routeW + wW(8 * ink)} />
+                    {navU > crossing.fromU && (
+                      <path d={routeGeom.pathSlice(crossing.fromU, Math.min(navU, crossing.toU))}
+                        stroke="#7b8599" strokeWidth={routeW} />
+                    )}
+                    {trip.geometry.trafficRanges.map((range, i) => {
+                      const start = Math.max(range.u0, crossing.fromU, navU);
+                      const end = Math.min(range.u1, crossing.toU);
+                      if (start >= end) return null;
+                      return <path key={i} d={routeGeom.pathSlice(start, end)}
+                        stroke={showTrafficColors ? TRAFFIC_COLOR[range.kind] : '#38bdf8'} strokeWidth={routeW} />;
+                    })}
+                  </g>
                 )}
               </g>
 
@@ -1126,8 +1123,28 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
           cam.scale < 0.44 &&
           organs.map((org) => {
             const q = project(cam, org.x, org.y);
-            if (!q.visible || q.y < 145 || q.y > viewport.h - 90 || q.x < 18 || q.x > viewport.w - 18) return null;
+            if (!q.visible || q.y < 16 || q.y > viewport.h - 16 || q.x < 18 || q.x > viewport.w - 18) return null;
             const isSelected = selectedOrganId === org.id;
+            if (overview) {
+              const left = ['brain', 'right_lung', 'liver', 'intestine', 'right_hand', 'right_foot'];
+              const right = ['thyroid', 'heart', 'stomach', 'bladder', 'left_hand', 'left_foot'];
+              const side = left.includes(org.id) ? -1 : right.includes(org.id) ? 1 : 0;
+              if (!side || (s < 0.085 && !['brain','right_lung','stomach','left_hand','right_foot'].includes(org.id))) return null;
+              const axis = project(cam, 540, org.y).x;
+              const x = axis + side * Math.min((viewport.w - (viewport.w >= 900 ? 484 : 0)) / 2 - 42, 910 * s + 61);
+              const y = q.y + (org.id === 'left_hand' ? 16 : org.id === 'heart' ? -8 : 0);
+              return (
+                <React.Fragment key={org.id}>
+                  <svg width="1" height="1" style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible' }}>
+                    <line x1={q.x} y1={q.y} x2={x} y2={y} stroke="#8cadd3" opacity=".55" />
+                    <circle cx={q.x} cy={q.y} r="2.5" fill={org.color} />
+                  </svg>
+                  <button data-interactive-pin="true" className="organ-callout"
+                    style={{ left: x, top: y, borderColor: isSelected ? org.color : undefined }}
+                    onClick={() => onSelectOrgan(org.id)}>{org.nameZh}</button>
+                </React.Fragment>
+              );
+            }
             return (
               <button
                 key={`orglbl-${org.id}`}
@@ -1174,7 +1191,7 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
 
         {/* Zoomed-in All-Body Searchable Node Pins (explore all ~100+ landmarks!) */}
         {layers.labels &&
-          (cam.scale >= 0.34 || pickMode !== null) &&
+          (cam.scale >= 0.34 || (!overview && pickMode !== null)) &&
           nodes.map((nd) => {
             if (nd.searchable === false) return null;
             if (routeNodeSet.has(nd.id) && !pickMode) return null;
@@ -1243,7 +1260,7 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
           })}
 
         {/* Active Route Station Pins */}
-        {trip.stations.map((st, idx) => {
+        {!overview && trip.stations.map((st, idx) => {
           if (idx === 0 || idx === trip.stations.length - 1) return null;
           const q = project(cam, st.x, st.y);
           if (!q.visible || q.y < 52 || q.y > viewport.h - 48 || q.x < -30 || q.x > viewport.w + 30) return null;
@@ -1335,14 +1352,14 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
             onClick={() => trip.stations[0] && onSelectStation(trip.stations[0])}
             style={{
               position: 'absolute',
-              left: startProj.x - 22,
-              top: startProj.y - 52,
+              left: startProj.x - 22 * pinScale,
+              top: startProj.y - 52 * pinScale,
               pointerEvents: 'auto',
               cursor: 'pointer',
               zIndex: 20,
             }}
           >
-            <PinBadge color="#1ec973" text="起" scale={isNav ? 0.85 : 1} />
+            <PinBadge color="#1ec973" text="起" scale={pinScale} />
           </div>
         )}
 
@@ -1356,8 +1373,8 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
             }
             style={{
               position: 'absolute',
-              left: endProj.x - 22,
-              top: endProj.y - 52,
+              left: endProj.x - 22 * pinScale,
+              top: endProj.y - 52 * pinScale,
               pointerEvents: 'auto',
               cursor: 'pointer',
               zIndex: 20,
@@ -1366,7 +1383,7 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
             <PinBadge
               color={phase === 'arrived' ? '#2f8cff' : '#e63946'}
               text={trip.routeSummary?.isRoundTrip ? '环' : '终'}
-              scale={isNav ? 0.9 : 1}
+              scale={pinScale}
             />
           </div>
         )}

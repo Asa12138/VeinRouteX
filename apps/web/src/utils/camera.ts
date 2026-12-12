@@ -62,20 +62,14 @@ export function screenDeltaToWorldDelta(cam: CameraState, dsx: number, dsy: numb
   return { x: wx, y: wy };
 }
 
-export function getOverviewCamera(vw: number, vh: number, hasBottomSheet: boolean): CameraState {
-  const usableH = hasBottomSheet ? vh * 0.56 : vh * 0.88;
-  const scaleH = usableH / 4680;
-  const scaleW = (vw * 0.78) / 1400;
-  const scale = clamp(Math.min(scaleH, scaleW), 0.085, 0.28);
+export function getOverviewCamera(vw: number, vh: number, booking: boolean, panels = { top: 195, bottom: 140 }): CameraState {
+  const sidebar = booking && vw >= 900 ? 484 : 0;
+  const top = sidebar ? 48 : booking ? panels.top + 36 : vh * 0.06;
+  const bottom = sidebar ? 28 : booking ? panels.bottom + 15 : vh * 0.06;
+  const scale = clamp(Math.min((vh - top - bottom) / 4800, (vw - sidebar - 90) / 1850), 0.035, 0.32);
   return {
-    cx: 540,
-    cy: 2280,
-    scale,
-    rot: 0,
-    tilt: 0,
-    persp: PERSPECTIVE,
-    ax: vw / 2,
-    ay: hasBottomSheet ? vh * 0.34 : vh * 0.5,
+    cx: 540, cy: 2400, scale, rot: 0, tilt: 0, persp: PERSPECTIVE,
+    ax: (vw + sidebar) / 2, ay: (vh + top - bottom) / 2,
   };
 }
 
@@ -92,7 +86,7 @@ export function getFollowCamera(
   const baseScale = Math.min(vw, vh) / 860;
   const targetScale = clamp((inChest ? 0.92 : isArrived ? 1.55 : 1.38) * baseScale * zoomBias, 0.35, 3.2);
   const cx = inChest ? lerp(carPos.x, 540, 0.55) : carPos.x;
-  const cy = inChest ? Math.max(1580, carPos.y - 120) : carPos.y;
+  const cy = inChest ? Math.max(1200, carPos.y - 120) : carPos.y;
   const tilt = isArrived ? 14 : inChest ? 16 : presentationMode ? 24 : 34;
   const rot = inChest || isArrived ? 0 : -headingDeg * 0.72;
   return {

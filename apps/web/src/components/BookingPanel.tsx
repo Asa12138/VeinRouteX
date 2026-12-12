@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpDown,
   Car,
@@ -9,7 +9,6 @@ import {
   Crosshair,
   Delete,
   Dices,
-  Flame,
   Layers,
   Map as MapIcon,
   Presentation,
@@ -25,25 +24,23 @@ import type {
   CatalogResponse,
   ContentPackId,
   DisplayMode,
-  PopularStatsResponse,
   ResolvedTrip,
   SearchNodeResult,
   SubstanceId,
   UnsupportedRouteResponse,
 } from '@vein-taxi/contracts';
 import { formatDistance } from '@vein-taxi/simulation';
-import { searchAnatomicalLocations } from '../api/client';
+import { searchAnatomicalNodes } from '@vein-taxi/route-engine';
 import type { AppPhase, MapLayers } from './VascularMapView';
 import { sfx } from '../utils/sound';
 
 interface BookingPanelProps {
+  onPanelsChange: (panels: { top: number; bottom: number }) => void;
   catalog: CatalogResponse;
   trip: ResolvedTrip;
   phase: AppPhase;
   mode: DisplayMode;
-  apiStatusLabel: string;
   soundOn: boolean;
-  stats: PopularStatsResponse | null;
   layers: MapLayers;
   pickMode: 'origin' | 'destination' | null;
   unsupportedError: UnsupportedRouteResponse | null;
@@ -88,13 +85,12 @@ const SUBSTANCE_EMOJI: Record<SubstanceId, string> = {
 };
 
 export const BookingPanel: React.FC<BookingPanelProps> = ({
+  onPanelsChange,
   catalog,
   trip,
   phase,
   mode,
-  apiStatusLabel,
   soundOn,
-  stats,
   layers,
   pickMode,
   unsupportedError,
@@ -118,7 +114,22 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
   onFocusOverview,
 }) => {
   const [tab, setTab] = useState<'presets' | 'organs'>('presets');
-  const [drawerCollapsed, setDrawerCollapsed] = useState(false);
+  const [drawerCollapsed, setDrawerCollapsed] = useState(() => window.innerWidth < 900);
+  const planner = useRef<HTMLDivElement>(null);
+  const drawer = useRef<HTMLDivElement>(null);
+  const notice = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const a = planner.current;
+    const b = drawer.current;
+    if (!a || !b) return;
+    const observer = new ResizeObserver(() => {
+      if (a.offsetHeight > window.innerHeight * 0.5) return;
+      onPanelsChange({ top: a.getBoundingClientRect().bottom, bottom: b.offsetHeight + 10 });
+    });
+    observer.observe(a);
+    observer.observe(b);
+    return () => observer.disconnect();
+  }, [phase, onPanelsChange]);
   const [showLayerMenu, setShowLayerMenu] = useState(false);
   const [packFilter, setPackFilter] = useState<'all' | ContentPackId>('all');
   const [regionFilter, setRegionFilter] = useState<'all' | BodyRegionId>('all');
@@ -130,9 +141,6 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
   const [activeField, setActiveField] = useState<'origin' | 'destination' | null>(null);
   const [originText, setOriginText] = useState('');
   const [destText, setDestText] = useState('');
-  const [searchResults, setSearchResults] = useState<SearchNodeResult[]>([]);
-  const [searching, setSearching] = useState(false);
-
   const nodeMap = useMemo(() => new Map(catalog.nodes.map((n) => [n.id, n])), [catalog.nodes]);
 
   const currentOriginLabel = useMemo(() => {
@@ -156,30 +164,13 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
     if (activeField !== 'destination') setDestText(currentDestLabel);
   }, [activeField, currentDestLabel]);
 
-  // Live fuzzy search query
-  useEffect(() => {
-    if (!activeField) return;
-    let alive = true;
-    const rawQuery = activeField === 'origin' ? originText : destText;
-    const currentLabel = activeField === 'origin' ? currentOriginLabel : currentDestLabel;
-    // If the user just clicked into the field without changing text, show popular landmarks
-    const query = rawQuery.trim() === currentLabel ? '' : rawQuery.trim();
-    setSearching(true);
-    const timer = setTimeout(async () => {
-      try {
-        const res = await searchAnatomicalLocations(query, 18);
-        if (alive) setSearchResults(res.results);
-      } finally {
-        if (alive) setSearching(false);
-      }
-    }, 90);
-    return () => {
-      alive = false;
-      clearTimeout(timer);
-    };
+  const searchResults = useMemo(() => {
+    if (!activeField) return [];
+    const raw = activeField === 'origin' ? originText : destText;
+    const current = activeField === 'origin' ? currentOriginLabel : currentDestLabel;
+    return searchAnatomicalNodes(raw.trim() === current ? '' : raw.trim(), 18).results;
   }, [activeField, currentDestLabel, currentOriginLabel, destText, originText]);
 
-  const playCounts = new Map<string, number>((stats?.topPresets ?? []).map((p) => [p.presetId, p.count]));
   const filteredPresets = catalog.presets.filter((p) => packFilter === 'all' || p.contentPack === packFilter);
   const filteredOrgans = catalog.organs.filter((o) => regionFilter === 'all' || o.region === regionFilter);
   const dist = formatDistance(trip.geometry.totalCm);
@@ -244,7 +235,7 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
     <>
       {/* Top Floating Brand + Interactive Origin / Destination Planner */}
       {phase === 'booking' && (
-        <div
+        <div ref={planner} className="booking-panel"
           style={{
             position: 'fixed',
             top: 10,
@@ -277,7 +268,7 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
               <span style={{ fontSize: 10.5, color: '#7fc0ff', fontWeight: 700 }}>
                 {catalog.atlasStats.nodeCount}站·{catalog.atlasStats.edgeCount}血管
               </span>
-              <span
+              <span className="engine-status"
                 style={{
                   fontSize: 10,
                   padding: '1.5px 6px',
@@ -286,7 +277,7 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
                   color: '#6ee7b7',
                 }}
               >
-                {apiStatusLabel}
+                本地计算
               </span>
             </div>
 
@@ -524,7 +515,7 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
                     }}
                     onChange={(e) => setOriginText(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' && searchResults.length > 0) {
+                      if (!e.nativeEvent.isComposing && e.key === 'Enter' && searchResults.length > 0) {
                         e.preventDefault();
                         handleSelectSearchNode(searchResults[0]);
                       }
@@ -597,7 +588,7 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
                     }}
                     onChange={(e) => setDestText(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' && searchResults.length > 0) {
+                      if (!e.nativeEvent.isComposing && e.key === 'Enter' && searchResults.length > 0) {
                         e.preventDefault();
                         handleSelectSearchNode(searchResults[0]);
                       }
@@ -678,7 +669,8 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
                   onClick={() => {
                     sfx.tap();
                     setActiveField(null);
-                    onFocusOverview();
+                    if (window.innerWidth < 900) setDrawerCollapsed(true);
+                  onFocusOverview();
                   }}
                   title="全身全景"
                   style={{
@@ -726,12 +718,7 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
                 </div>
 
                 <div style={{ maxHeight: 230, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  {searching && searchResults.length === 0 && (
-                    <div style={{ padding: '12px 6px', fontSize: 12, color: '#64748b', textAlign: 'center' }}>
-                      正在检索全身血管图谱…
-                    </div>
-                  )}
-                  {!searching && searchResults.length === 0 && (
+                  {searchResults.length === 0 && (
                     <div style={{ padding: '12px 6px', fontSize: 12, color: '#64748b', textAlign: 'center' }}>
                       没有找到匹配部位，试试搜「大脚趾」「冠状动脉」「胃」「脾脏」「眼睛」「舌下」「右肾」
                     </div>
@@ -914,7 +901,7 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
 
       {/* Bottom Collapsible Ride-Hailing & Whole-Body Organ Explorer Drawer */}
       {phase === 'booking' && (
-        <div
+        <div ref={drawer} className="booking-panel booking-drawer"
           style={{
             position: 'fixed',
             left: 12,
@@ -999,7 +986,7 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
               }}
             >
               {drawerCollapsed ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-              <span>{drawerCollapsed ? '展开列表' : '收起看全身'}</span>
+              <span>{drawerCollapsed ? '展开列表' : '收起列表'}</span>
             </button>
           </div>
 
@@ -1033,7 +1020,6 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
                   <div style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 7, paddingRight: 2 }}>
                     {filteredPresets.map((p) => {
                       const selected = trip.presetId === p.id;
-                      const count = playCounts.get(p.id) ?? 0;
                       const pDist = formatDistance(p.totalCm);
                       return (
                         <button
@@ -1085,21 +1071,6 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
                                   }}
                                 >
                                   {p.badge}
-                                </span>
-                              )}
-                              {count > 0 && (
-                                <span
-                                  style={{
-                                    fontSize: 10,
-                                    color: '#ea580c',
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: 2,
-                                    fontWeight: 600,
-                                  }}
-                                >
-                                  <Flame size={10} />
-                                  {count}
                                 </span>
                               )}
                             </div>
@@ -1266,6 +1237,18 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
               <span>直发</span>
             </button>
           </div>
+          <button className="notice-link" onClick={() => notice.current?.showModal()}>
+            仅供科普参考与娱乐，请查阅专业资料 <strong>免责声明 ›</strong>
+          </button>
+          <dialog ref={notice} className="notice-dialog" aria-label="免责声明">
+            <h3>免责声明</h3>
+            <p>{catalog.disclaimer}</p>
+            <strong>延伸阅读</strong>
+            {Object.values(catalog.evidences).filter(e => ['circulation', 'heart', 'hra-vccf'].includes(e.id)).map(e => (
+              <a key={e.id} href={e.url} target="_blank" rel="noopener noreferrer">{e.source} · {e.title} ↗</a>
+            ))}
+            <button onClick={() => notice.current?.close()}>关闭</button>
+          </dialog>
         </div>
       )}
 

@@ -1,9 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AnatomicalNode,
-  CatalogResponse,
   DisplayMode,
-  PopularStatsResponse,
   ResolvedTrip,
   SubstanceId,
   TripStation,
@@ -11,17 +9,8 @@ import type {
 } from '@vein-taxi/contracts';
 import { createRouteGeometry } from '@vein-taxi/geometry';
 import { createSimulationModel } from '@vein-taxi/simulation';
-import {
-  type ApiStatus,
-  createShareLink,
-  loadCatalog,
-  loadPopularStats,
-  loadPresetTrip,
-  loadShareLink,
-  planCustomPointToPointRoute,
-  reportEvent,
-  resolveCustomRoute,
-} from './api/client';
+import { getCatalog, getPresetTrip, planPointToPointRoute } from '@vein-taxi/route-engine';
+import { readTrip, SPEED_OPTIONS } from './utils/share';
 import { ArrivalModal } from './components/ArrivalModal';
 import { BookingPanel } from './components/BookingPanel';
 import { InspectorSheet } from './components/InspectorSheet';
@@ -40,9 +29,11 @@ import {
   lerp,
   lerpAngleDeg,
 } from './utils/camera';
+import { layoutCatalog, layoutTrip } from './data/atlasLayout';
 import { sfx } from './utils/sound';
 
-const SPEED_OPTIONS = [0.25, 0.5, 1, 2, 4];
+const catalog = layoutCatalog(getCatalog());
+const organMap = new Map(catalog.organs.map(o => [o.id, o]));
 
 export const App: React.FC = () => {
   const [viewport, setViewport] = useState({
@@ -50,14 +41,13 @@ export const App: React.FC = () => {
     h: typeof window !== 'undefined' ? window.innerHeight : 800,
   });
 
-  const [catalog, setCatalog] = useState<CatalogResponse | null>(null);
-  const [apiStatus, setApiStatus] = useState<ApiStatus>({ mode: 'api', label: '连接中…' });
-  const [stats, setStats] = useState<PopularStatsResponse | null>(null);
-  const [trip, setTrip] = useState<ResolvedTrip | null>(null);
+  const [initial] = useState(() => readTrip(window.location.search, catalog));
+  const [invalidLink, setInvalidLink] = useState(initial.invalid);
+  const [trip, setTrip] = useState<ResolvedTrip>(() => layoutTrip(initial.trip));
   const [unsupportedError, setUnsupportedError] = useState<UnsupportedRouteResponse | null>(null);
 
   const [phase, setPhase] = useState<AppPhase>('booking');
-  const [mode, setMode] = useState<DisplayMode>('story');
+  const [mode, setMode] = useState<DisplayMode>(initial.mode);
   const [presentationMode, setPresentationMode] = useState(false);
   const [soundOn, setSoundOn] = useState(true);
   const [showScatter, setShowScatter] = useState(true);
@@ -68,7 +58,7 @@ export const App: React.FC = () => {
   const [clockSec, setClockSec] = useState(0);
   const [tau, setTau] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [speedIdx, setSpeedIdx] = useState(2); // 1x
+  const [speedIdx, setSpeedIdx] = useState(initial.speedIdx);
   const [dispatchProgress, setDispatchProgress] = useState(0);
   const [urged, setUrged] = useState(false);
 
@@ -76,16 +66,12 @@ export const App: React.FC = () => {
   const [selectedNode, setSelectedNode] = useState<AnatomicalNode | null>(null);
   const [selectedStation, setSelectedStation] = useState<TripStation | null>(null);
   const [showArrivalModal, setShowArrivalModal] = useState(false);
-  const [rating, setRating] = useState(5);
-  const [shareUrl, setShareUrl] = useState<string | null>(null);
-  const [shareCode, setShareCode] = useState<string | null>(null);
-  const [isSharing, setIsSharing] = useState(false);
+  const [rating, setRating] = useState(initial.rating);
   const [zoomBias, setZoomBias] = useState(1);
 
+  const [panels, setPanels] = useState({ top: 195, bottom: 140 });
   const [cam, setCam] = useState<CameraState>(() => getOverviewCamera(viewport.w, viewport.h, true));
   const speedMultiplier = SPEED_OPTIONS[speedIdx];
-
-  const organMap = useMemo(() => new Map((catalog?.organs ?? []).map((o) => [o.id, o])), [catalog]);
 
   const stateRef = useRef({
     phase,
@@ -94,6 +80,7 @@ export const App: React.FC = () => {
     urged,
     followCamera,
     presentationMode,
+    panels,
     viewport,
     zoomBias,
     tau,
@@ -106,6 +93,7 @@ export const App: React.FC = () => {
     urged,
     followCamera,
     presentationMode,
+    panels,
     viewport,
     zoomBias,
     tau,
@@ -125,96 +113,19 @@ export const App: React.FC = () => {
     sfx.enabled = soundOn;
   }, [soundOn]);
 
-  // Initial load: catalog + URL share/preset/custom-O/D hydration
-  useEffect(() => {
-    let alive = true;
-    (async () => {
-      const [{ catalog: cat, status }, pop] = await Promise.all([loadCatalog(), loadPopularStats()]);
-      if (!alive) return;
-      setCatalog(cat);
-      setApiStatus(status);
-      setStats(pop);
-
-      const params = new URLSearchParams(window.location.search);
-      const code = params.get('s');
-      const presetParam = params.get('p');
-      const fromParam = params.get('from');
-      const toParam = params.get('to');
-      const modeParam = params.get('mode');
-      if (modeParam === 'anatomy' || modeParam === 'story') setMode(modeParam);
-
-      if (code) {
-        const rec = await loadShareLink(code);
-        if (rec && alive) {
-          setMode(rec.payload.mode);
-          setRating(rec.payload.rating ?? 5);
-          setShareCode(rec.code);
-          setShareUrl(window.location.href);
-          let resolved: ResolvedTrip | null = null;
-          if (rec.payload.presetId) {
-            resolved = await loadPresetTrip(rec.payload.presetId);
-          } else if (rec.payload.originNodeId && rec.payload.destinationNodeId) {
-            const res = await planCustomPointToPointRoute({
-              originNodeId: rec.payload.originNodeId,
-              destinationNodeId: rec.payload.destinationNodeId,
-              substanceId: rec.payload.substanceId,
-              carrierId: rec.payload.carrierId,
-              mode: rec.payload.mode,
-            });
-            if (res.status === 'supported') resolved = res;
-          } else if (rec.payload.administration && rec.payload.administration !== 'custom_node' && rec.payload.targetId) {
-            const res = await resolveCustomRoute({
-              substanceId: rec.payload.substanceId,
-              carrierId: rec.payload.carrierId,
-              administration: rec.payload.administration,
-              targetId: rec.payload.targetId as never,
-              mode: rec.payload.mode,
-            });
-            if (res.status === 'supported') resolved = res;
-          }
-          if (resolved && alive) {
-            setTrip(resolved);
-            return;
-          }
-        }
-      }
-
-      if (fromParam && toParam) {
-        const planned = await planCustomPointToPointRoute({
-          originNodeId: fromParam,
-          destinationNodeId: toParam,
-          mode: modeParam === 'anatomy' ? 'anatomy' : 'story',
-        });
-        if (planned.status === 'supported' && alive) {
-          setTrip(planned);
-          return;
-        }
-      }
-
-      const defaultPresetId = presetParam || cat.presets[0]?.id || 'ibu-temple-v1';
-      const loaded = await loadPresetTrip(defaultPresetId);
-      if (alive && loaded) {
-        setTrip(loaded);
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, []);
-
   const sim = useMemo(
-    () => (trip ? createSimulationModel(trip.simulation, trip.geometry.totalCm, trip.geometry.totalTauS) : null),
+    () => createSimulationModel(trip.simulation, trip.geometry.totalCm, trip.geometry.totalTauS),
     [trip],
   );
   const routeGeom = useMemo(
-    () => (trip ? createRouteGeometry(trip.geometry.controlPoints, 720) : null),
+    () => createRouteGeometry(trip.geometry.controlPoints, 720),
     [trip],
   );
 
-  const u = useMemo(() => (sim ? sim.mapUAtTau(tau) : 0), [sim, tau]);
+  const u = useMemo(() => sim.mapUAtTau(tau), [sim, tau]);
 
   const activateTrip = useCallback((nextTrip: ResolvedTrip) => {
-    setTrip(nextTrip);
+    setTrip(layoutTrip(nextTrip));
     setUnsupportedError(null);
     setPhase('booking');
     setTau(0);
@@ -222,47 +133,43 @@ export const App: React.FC = () => {
     setDispatchProgress(0);
     setUrged(false);
     setShowArrivalModal(false);
-    setShareUrl(null);
-    setShareCode(null);
+    setInvalidLink(false);
     setSelectedStation(null);
     setPickMode(null);
     lastStationIdxRef.current = -1;
   }, []);
 
   const handleSelectPreset = useCallback(
-    async (presetId: string) => {
-      const loaded = await loadPresetTrip(presetId);
+    (presetId: string) => {
+      const loaded = getPresetTrip(presetId);
       if (loaded) activateTrip(loaded);
     },
     [activateTrip],
   );
 
   const handlePlanPointToPoint = useCallback(
-    async (originNodeId: string, destinationNodeId: string, substanceId?: SubstanceId) => {
-      const res = await planCustomPointToPointRoute({
+    (originNodeId: string, destinationNodeId: string, substanceId?: SubstanceId) => {
+      const res = planPointToPointRoute({
         originNodeId,
         destinationNodeId,
-        substanceId: substanceId ?? trip?.substanceId ?? 'iv_tracer',
+        substanceId: substanceId ?? trip.substanceId,
         mode,
         allowRoundTrip: true,
       });
       if (res.status === 'supported') {
         activateTrip(res);
-        void reportEvent({ type: 'custom_plan', routeId: res.routeId, mode });
       } else {
         setUnsupportedError(res);
       }
     },
-    [activateTrip, mode, trip?.substanceId],
+    [activateTrip, mode, trip.substanceId],
   );
 
   const handleSwapEndpoints = useCallback(() => {
-    if (!trip) return;
-    void handlePlanPointToPoint(trip.destinationNodeId, trip.originNodeId, trip.substanceId);
+    handlePlanPointToPoint(trip.destinationNodeId, trip.originNodeId, trip.substanceId);
   }, [handlePlanPointToPoint, trip]);
 
   const handleRandomTrip = useCallback(() => {
-    if (!catalog) return;
     const pool = catalog.organs.map((o) => o.primaryNodeId);
     const extra = ['left_big_toe', 'right_big_toe', 'right_index_finger', 'left_index_finger', 'temple', 'arm_iv_entry', 'sublingual_mucosa', 'coronary_myocardium']
       .filter((id) => catalog.nodes.some((n) => n.id === id));
@@ -273,8 +180,8 @@ export const App: React.FC = () => {
     if (j === i) j = (i + 1) % candidates.length;
     const substances: SubstanceId[] = ['iv_tracer', 'glucose', 'caffeine', 'ibuprofen', 'nitroglycerin'];
     const pickedSub = substances[Math.floor(Math.random() * substances.length)];
-    void handlePlanPointToPoint(candidates[i], candidates[j], pickedSub);
-  }, [catalog, handlePlanPointToPoint]);
+    handlePlanPointToPoint(candidates[i], candidates[j], pickedSub);
+  }, [handlePlanPointToPoint]);
 
   const handleFlyToOrgan = useCallback(
     (organId: string) => {
@@ -291,11 +198,11 @@ export const App: React.FC = () => {
         scale: clamp(Math.min(viewport.w, viewport.h) / 1450, 0.42, 0.92),
         rot: 0,
         tilt: 0,
-        ax: viewport.w / 2,
-        ay: viewport.h * 0.44,
+        ax: viewport.w >= 900 ? (viewport.w + 484) / 2 : viewport.w / 2,
+        ay: viewport.h * 0.46,
       }));
     },
-    [organMap, viewport.h, viewport.w],
+    [viewport.h, viewport.w],
   );
 
   const handleToggleLayer = useCallback((key: keyof MapLayers) => {
@@ -303,7 +210,7 @@ export const App: React.FC = () => {
   }, []);
 
   const startNavigation = useCallback(() => {
-    if (!trip) return;
+    setInvalidLink(false);
     setPhase('navigating');
     setTau(0);
     setIsPlaying(true);
@@ -311,12 +218,10 @@ export const App: React.FC = () => {
     setShowArrivalModal(false);
     setPickMode(null);
     lastStationIdxRef.current = 0;
-    void reportEvent({ type: 'trip_start', presetId: trip.presetId, routeId: trip.routeId, mode });
-  }, [mode, trip]);
+  }, []);
 
   const handleStartOrder = useCallback(
     (skipPay = false) => {
-      if (!trip) return;
       setSelectedOrganId(null);
       setSelectedNode(null);
       setSelectedStation(null);
@@ -327,7 +232,7 @@ export const App: React.FC = () => {
         setPhase('paying');
       }
     },
-    [startNavigation, trip],
+    [startNavigation],
   );
 
   const handlePaymentComplete = useCallback(() => {
@@ -339,7 +244,6 @@ export const App: React.FC = () => {
 
   // Main 60 FPS Animation Loop
   useEffect(() => {
-    if (!trip || !sim || !routeGeom) return;
     let rafId = 0;
     let lastTs = performance.now();
 
@@ -383,8 +287,6 @@ export const App: React.FC = () => {
           setIsPlaying(false);
           setShowArrivalModal(true);
           sfx.arrive();
-          void reportEvent({ type: 'trip_complete', presetId: trip.presetId, routeId: trip.routeId, mode });
-          void loadPopularStats().then((p) => p && setStats(p));
         }
       }
 
@@ -397,7 +299,7 @@ export const App: React.FC = () => {
 
       if (st.phase === 'booking' || st.phase === 'paying') {
         if (st.followCamera) {
-          const target = getOverviewCamera(st.viewport.w, st.viewport.h, true);
+          const target = getOverviewCamera(st.viewport.w, st.viewport.h, true, st.panels);
           const alpha = 1 - Math.exp(-dt * 6.5);
           setCam((prev) => ({
             cx: lerp(prev.cx, target.cx, alpha),
@@ -453,11 +355,10 @@ export const App: React.FC = () => {
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [mode, routeGeom, sim, startNavigation, trip]);
+  }, [routeGeom, sim, startNavigation, trip]);
 
   const jumpToStationTau = useCallback(
     (targetTau: number) => {
-      if (!trip) return;
       const clamped = clamp(targetTau, 0, trip.geometry.totalTauS);
       setTau(clamped);
       if (phase === 'arrived' && clamped < trip.geometry.totalTauS) {
@@ -470,13 +371,11 @@ export const App: React.FC = () => {
   );
 
   const handlePrevStation = useCallback(() => {
-    if (!trip) return;
     const prev = [...trip.stations].reverse().find((s) => s.tau < tau - 0.35);
     jumpToStationTau(prev ? prev.tau : 0);
   }, [jumpToStationTau, tau, trip]);
 
   const handleNextStation = useCallback(() => {
-    if (!trip) return;
     const next = trip.stations.find((s) => s.tau > tau + 0.35);
     jumpToStationTau(next ? next.tau : trip.geometry.totalTauS);
   }, [jumpToStationTau, tau, trip]);
@@ -537,46 +436,15 @@ export const App: React.FC = () => {
     });
   }, [viewport.h, viewport.w]);
 
-  const handleCreateShare = useCallback(async () => {
-    if (!trip) return;
-    setIsSharing(true);
-    try {
-      const rec = await createShareLink({
-        presetId: trip.presetId,
-        originNodeId: trip.originNodeId,
-        destinationNodeId: trip.destinationNodeId,
-        substanceId: trip.substanceId,
-        carrierId: trip.carrierId,
-        administration: trip.administration,
-        targetId: trip.targetId,
-        mode,
-        speed: speedMultiplier,
-        rating,
-      });
-      const url = `${window.location.origin}${window.location.pathname}?s=${rec.code}`;
-      setShareCode(rec.code);
-      setShareUrl(url);
-      void loadPopularStats().then((p) => p && setStats(p));
-      try {
-        await navigator.clipboard.writeText(url);
-      } catch {
-        // user can click copy button
-      }
-      sfx.paySuccess();
-    } finally {
-      setIsSharing(false);
-    }
-  }, [mode, rating, speedMultiplier, trip]);
-
   const handleSelectOrganOnMap = useCallback(
     (organId: string) => {
       sfx.tap();
       const org = organMap.get(organId);
-      if (pickMode && org && trip) {
+      if (pickMode && org) {
         if (pickMode === 'origin') {
-          void handlePlanPointToPoint(org.primaryNodeId, trip.destinationNodeId, trip.substanceId);
+          handlePlanPointToPoint(org.primaryNodeId, trip.destinationNodeId, trip.substanceId);
         } else {
-          void handlePlanPointToPoint(trip.originNodeId, org.primaryNodeId, trip.substanceId);
+          handlePlanPointToPoint(trip.originNodeId, org.primaryNodeId, trip.substanceId);
         }
         setPickMode(null);
         return;
@@ -585,17 +453,17 @@ export const App: React.FC = () => {
       setSelectedStation(null);
       setSelectedOrganId(organId);
     },
-    [handlePlanPointToPoint, organMap, pickMode, trip],
+    [handlePlanPointToPoint, pickMode, trip],
   );
 
   const handleSelectNodeOnMap = useCallback(
     (node: AnatomicalNode) => {
       sfx.tap();
-      if (pickMode && trip) {
+      if (pickMode) {
         if (pickMode === 'origin') {
-          void handlePlanPointToPoint(node.id, trip.destinationNodeId, trip.substanceId);
+          handlePlanPointToPoint(node.id, trip.destinationNodeId, trip.substanceId);
         } else {
-          void handlePlanPointToPoint(trip.originNodeId, node.id, trip.substanceId);
+          handlePlanPointToPoint(trip.originNodeId, node.id, trip.substanceId);
         }
         setPickMode(null);
         return;
@@ -607,29 +475,16 @@ export const App: React.FC = () => {
     [handlePlanPointToPoint, pickMode, trip],
   );
 
-  if (!catalog || !trip) {
-    return (
-      <div
-        style={{
-          width: '100%',
-          height: '100%',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: 12,
-          background: '#090d16',
-          color: '#dbeafe',
-        }}
-      >
-        <div style={{ fontSize: 22, fontWeight: 800 }}>血管打车 · VeinRouteX V2</div>
-        <div style={{ fontSize: 13, color: '#94a3b8' }}>正在加载全身闭环血管图谱（HRA-VCCF）与任意起终点导航引擎…</div>
-      </div>
-    );
-  }
-
   return (
     <div style={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden' }}>
+      {invalidLink && (
+        <button onClick={() => setInvalidLink(false)} style={{
+          position: 'absolute', zIndex: 100, top: '38%', left: '50%', transform: 'translateX(-50%)',
+          background: '#14233d', color: '#fff', padding: 14, borderRadius: 12, width: 'min(90%, 360px)',
+        }}>
+          分享链接已失效，已切换到默认路线。点击关闭
+        </button>
+      )}
       {/* Whole-Body Interactive Multi-Organ + Full-Vessel Map */}
       <VascularMapView
         trip={trip}
@@ -658,13 +513,6 @@ export const App: React.FC = () => {
           setSelectedOrganId(null);
           setSelectedNode(null);
           setSelectedStation(station);
-          void reportEvent({
-            type: 'station_click',
-            presetId: trip.presetId,
-            routeId: trip.routeId,
-            stationId: station.nodeId,
-            mode,
-          });
         }}
         onPanZoom={handlePanZoom}
       />
@@ -672,13 +520,12 @@ export const App: React.FC = () => {
       {/* Booking / Paying / Dispatching UI with Free O/D Search */}
       {(phase === 'booking' || phase === 'paying' || phase === 'dispatching') && (
         <BookingPanel
+          onPanelsChange={setPanels}
           catalog={catalog}
           trip={trip}
           phase={phase}
           mode={mode}
-          apiStatusLabel={apiStatus.label}
           soundOn={soundOn}
-          stats={stats}
           layers={layers}
           pickMode={pickMode}
           unsupportedError={unsupportedError}
@@ -711,7 +558,7 @@ export const App: React.FC = () => {
           onFocusOverview={() => {
             sfx.tap();
             setFollowCamera(true);
-            setCam(getOverviewCamera(viewport.w, viewport.h, true));
+            setCam(getOverviewCamera(viewport.w, viewport.h, true, panels));
           }}
         />
       )}
@@ -784,11 +631,11 @@ export const App: React.FC = () => {
         onJumpToStation={jumpToStationTau}
         onSetOrigin={(nodeId) => {
           sfx.tap();
-          void handlePlanPointToPoint(nodeId, trip.destinationNodeId, trip.substanceId);
+          handlePlanPointToPoint(nodeId, trip.destinationNodeId, trip.substanceId);
         }}
         onSetDestination={(nodeId) => {
           sfx.tap();
-          void handlePlanPointToPoint(trip.originNodeId, nodeId, trip.substanceId);
+          handlePlanPointToPoint(trip.originNodeId, nodeId, trip.substanceId);
         }}
         onClose={() => {
           setSelectedOrganId(null);
@@ -803,14 +650,8 @@ export const App: React.FC = () => {
           trip={trip}
           mode={mode}
           rating={rating}
-          shareUrl={shareUrl}
-          shareCode={shareCode}
-          isSharing={isSharing}
+          speed={speedMultiplier}
           onRate={setRating}
-          onCreateShare={handleCreateShare}
-          onPosterExported={() => {
-            void reportEvent({ type: 'poster_export', presetId: trip.presetId, routeId: trip.routeId, mode });
-          }}
           onReplay={() => {
             sfx.tap();
             startNavigation();

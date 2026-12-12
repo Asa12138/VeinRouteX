@@ -3,7 +3,7 @@
  * Allows fans to export a crisp vertical receipt/poster for social sharing.
  */
 import type { DisplayMode, ResolvedTrip } from '@vein-taxi/contracts';
-import { TRAFFIC_COLOR } from '@vein-taxi/geometry';
+import { paintTripMap } from './posterMap';
 import { formatDistance, formatSpeed } from '@vein-taxi/simulation';
 
 function roundRect(
@@ -65,7 +65,6 @@ export function generateTripPosterDataUrl(
   trip: ResolvedTrip,
   mode: DisplayMode,
   rating: number,
-  shareCode?: string | null,
 ): string {
   const W = 1080;
   const H = 1520;
@@ -98,7 +97,7 @@ export function generateTripPosterDataUrl(
 
   // Header brand bar
   ctx.fillStyle = 'rgba(255,255,255,0.08)';
-  roundRect(ctx, 64, 56, 360, 56, 28);
+  roundRect(ctx, 64, 56, 416, 56, 28);
   ctx.fill();
   ctx.fillStyle = '#7fc0ff';
   ctx.font = '700 26px -apple-system, "PingFang SC", sans-serif';
@@ -115,7 +114,7 @@ export function generateTripPosterDataUrl(
   const subtitle = mode === 'story' ? trip.subtitleStory : trip.subtitleAnatomy;
   ctx.fillStyle = '#ffffff';
   ctx.font = '800 54px -apple-system, "PingFang SC", sans-serif';
-  ctx.fillText(title, 64, 190);
+  ctx.fillText(title, 64, 190, W - 128);
   ctx.fillStyle = '#9bb0d6';
   ctx.font = '500 28px -apple-system, "PingFang SC", sans-serif';
   wrapText(ctx, subtitle, 64, 238, W - 128, 38, 2);
@@ -132,113 +131,14 @@ export function generateTripPosterDataUrl(
   ctx.lineWidth = 2;
   ctx.stroke();
 
-  // Compute bounding box of route control points to draw crisp mini route map
-  const pts = trip.geometry.controlPoints;
-  if (pts.length >= 2) {
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    for (const p of pts) {
-      if (p.x < minX) minX = p.x;
-      if (p.x > maxX) maxX = p.x;
-      if (p.y < minY) minY = p.y;
-      if (p.y > maxY) maxY = p.y;
-    }
-    const padX = Math.max(180, (maxX - minX) * 0.28);
-    const padY = Math.max(180, (maxY - minY) * 0.16);
-    const spanX = maxX - minX + padX * 2;
-    const spanY = maxY - minY + padY * 2;
-    const scale = Math.min((mapW - 120) / spanX, (mapH - 96) / spanY);
-    const cx = (minX + maxX) / 2;
-    const cy = (minY + maxY) / 2;
-    const toCanvas = (x: number, y: number): [number, number] => [
-      mapX + mapW / 2 + (x - cx) * scale,
-      mapY + mapH / 2 + (y - cy) * scale,
-    ];
-
-    // Grid dots inside map card
-    ctx.fillStyle = 'rgba(148, 175, 228, 0.12)';
-    for (let gx = mapX + 40; gx < mapX + mapW - 20; gx += 46) {
-      for (let gy = mapY + 40; gy < mapY + mapH - 20; gy += 46) {
-        ctx.beginPath();
-        ctx.arc(gx, gy, 1.8, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-
-    // Draw scatter branches softly
-    for (const br of trip.geometry.scatterBranches) {
-      if (br.pts.length < 2) continue;
-      ctx.beginPath();
-      br.pts.forEach(([bx, by], idx) => {
-        const [px, py] = toCanvas(bx, by);
-        if (idx === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      });
-      ctx.strokeStyle = 'rgba(148, 175, 228, 0.26)';
-      ctx.lineWidth = 4;
-      ctx.setLineDash([8, 8]);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    // Draw glowing route underlay
-    ctx.beginPath();
-    pts.forEach((p, idx) => {
-      const [px, py] = toCanvas(p.x, p.y);
-      if (idx === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    });
-    ctx.strokeStyle = 'rgba(47, 196, 107, 0.26)';
-    ctx.lineWidth = 22;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.stroke();
-
-    // Draw route segments colored by traffic
-    for (let i = 0; i < pts.length - 1; i++) {
-      const a = pts[i];
-      const b = pts[i + 1];
-      const midT = (a.t + b.t) / 2;
-      const tr = trip.geometry.trafficRanges.find((r) => midT >= r.u0 && midT <= r.u1);
-      const color = tr ? TRAFFIC_COLOR[tr.kind] : '#2fc46b';
-      const [ax, ay] = toCanvas(a.x, a.y);
-      const [bx, by] = toCanvas(b.x, b.y);
-      ctx.beginPath();
-      ctx.moveTo(ax, ay);
-      ctx.lineTo(bx, by);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 9;
-      ctx.lineCap = 'round';
-      ctx.stroke();
-    }
-
-    // Draw start & end pins
-    const startPt = toCanvas(pts[0].x, pts[0].y);
-    const endPt = toCanvas(pts[pts.length - 1].x, pts[pts.length - 1].y);
-
-    const drawBadge = (x: number, y: number, color: string, label: string) => {
-      ctx.beginPath();
-      ctx.arc(x, y, 22, 0, Math.PI * 2);
-      ctx.fillStyle = color;
-      ctx.fill();
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = '#ffffff';
-      ctx.stroke();
-      ctx.fillStyle = '#ffffff';
-      ctx.font = '800 22px -apple-system, "PingFang SC", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(label, x, y + 8);
-      ctx.textAlign = 'left';
-    };
-
-    drawBadge(startPt[0], startPt[1], '#1ec973', '起');
-    drawBadge(endPt[0], endPt[1], '#ef4444', '终');
-  }
+  ctx.save();
+  ctx.clip();
+  ctx.translate(mapX, mapY);
+  paintTripMap(ctx, trip, mapW, mapH);
+  ctx.restore();
 
   // Stamp badge in map top-right
-  ctx.fillStyle = 'rgba(47, 123, 255, 0.18)';
+  ctx.fillStyle = '#0c203fee';
   roundRect(ctx, mapX + mapW - 260, mapY + 24, 232, 48, 24);
   ctx.fill();
   ctx.fillStyle = '#9ec5ff';
@@ -335,7 +235,7 @@ export function generateTripPosterDataUrl(
     2,
   );
 
-  // Stars & share code footer inside white card
+  // Stars & receipt footer inside white card
   const starStr = '★'.repeat(Math.max(1, Math.min(5, rating))) + '☆'.repeat(5 - Math.max(1, Math.min(5, rating)));
   ctx.fillStyle = '#f59e0b';
   ctx.font = '700 34px -apple-system, sans-serif';
@@ -345,21 +245,18 @@ export function generateTripPosterDataUrl(
   ctx.font = '600 22px -apple-system, "PingFang SC", sans-serif';
   ctx.textAlign = 'right';
   ctx.fillText(
-    shareCode ? `行程短码：${shareCode}  ·  微血支付已结清` : '微血支付已结清 · 本地互动试玩版',
+    '微血支付已结清 · 血管打车',
     cardX + cardW - 38,
     cardY + 498,
   );
   ctx.textAlign = 'left';
 
   // Bottom disclaimer
-  ctx.fillStyle = '#6e81a6';
+  ctx.fillStyle = '#a3b5d2';
   ctx.font = '500 22px -apple-system, "PingFang SC", sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(
-    '本行程为科普演示与模拟流速参数，非临床诊疗或用药剂量指导 · Graph v' + trip.versions.graphVersion,
-    W / 2,
-    H - 54,
-  );
+  ctx.fillText('仅供科普参考与娱乐。人体结构、路线和流速均为示意，不能作为诊断或用药依据。', W / 2, H - 72);
+  ctx.fillText('学习请查阅专业资料，健康问题请咨询医生或药师。', W / 2, H - 38);
 
   return canvas.toDataURL('image/png');
 }
