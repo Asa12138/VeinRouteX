@@ -5,13 +5,16 @@ body { -webkit-touch-callout: none; -webkit-user-select: none; }
 }
 #root {
   position: absolute;
-  transform: translateZ(0);
+  /* Anchor fixed panels inside the safe area without forcing a full-screen 3D layer. */
+  transform: translate(0);
   top: 0; right: 0; bottom: 0; left: 0;
   width: auto; height: auto;
   top: var(--host-top, var(--safe-area-inset-top, var(--device-top, 0px)));
   bottom: calc(100% - var(--app-height, 100%) + var(--host-bottom, var(--safe-area-inset-bottom, var(--device-bottom, 0px))));
   left: var(--gesture, 0px);
 }
+#root .nav-hud { padding: 12px; }
+#root .nav-shortcuts { display: none; }
 #root img { max-width: 100%; }
 #root input[type=text] { -webkit-user-select: text; }
 #root [style*="overflow-y: auto"] { -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; min-height: 0; }

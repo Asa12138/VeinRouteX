@@ -30,6 +30,7 @@ import {
   lerpAngleDeg,
 } from './utils/camera';
 import { layoutCatalog, layoutTrip } from './data/atlasLayout';
+import { MAX_SCALE } from './utils/navigation';
 import { sfx } from './utils/sound';
 import { nextSound, readSound, saveSound, soundLabels, voice, voiceCues, type SoundMode } from './utils/voice';
 
@@ -53,6 +54,8 @@ export const App: React.FC = () => {
   const [phase, setPhase] = useState<AppPhase>('booking');
   const [mode, setMode] = useState<DisplayMode>(initial.mode);
   const [presentationMode, setPresentationMode] = useState(false);
+  const [cleanPlayback, setCleanPlayback] = useState(false);
+  const [presentationNotice, setPresentationNotice] = useState(false);
   const [soundMode, setSoundMode] = useState<SoundMode>('voice');
   const [soundNotice, setSoundNotice] = useState(false);
   const soundTouched = useRef(false);
@@ -73,7 +76,8 @@ export const App: React.FC = () => {
   const [selectedStation, setSelectedStation] = useState<TripStation | null>(null);
   const [showArrivalModal, setShowArrivalModal] = useState(false);
   const [rating, setRating] = useState(initial.rating);
-  const [zoomBias, setZoomBias] = useState(1);
+  const [manualScale, setManualScale] = useState<number | null>(null);
+  const overview = useMemo(() => getOverviewCamera(viewport.w, viewport.h, false), [viewport.w, viewport.h]);
 
   const [panels, setPanels] = useState({ top: 195, bottom: 140 });
   const [cam, setCam] = useState<CameraState>(() => getOverviewCamera(viewport.w, viewport.h, true));
@@ -89,7 +93,7 @@ export const App: React.FC = () => {
     presentationMode,
     panels,
     viewport,
-    zoomBias,
+    manualScale,
     tau,
     dispatchProgress,
   });
@@ -103,13 +107,20 @@ export const App: React.FC = () => {
     presentationMode,
     panels,
     viewport,
-    zoomBias,
+    manualScale,
     tau,
     dispatchProgress,
   };
 
   const lastStationIdxRef = useRef<number>(-1);
   const lastHeartCueRef = useRef<number>(0);
+
+  useEffect(() => {
+    const st = stateRef.current;
+    if (!st.followCamera && (st.phase === 'navigating' || st.phase === 'arrived')) {
+      setCam(overview);
+    }
+  }, [overview]);
 
   useEffect(() => {
     const onResize = () => setViewport(readViewport());
@@ -155,12 +166,26 @@ export const App: React.FC = () => {
     const value = nextSound[soundMode];
     setSoundMode(value);
     setSoundNotice(true);
+    setPresentationNotice(false);
     void saveSound(value);
     if (value === 'voice') {
       voice.enabled = true;
       voice.prime();
     }
   };
+
+  const togglePresentation = useCallback(() => {
+    sfx.tap();
+    setPresentationMode(active => !active);
+    setPresentationNotice(true);
+    setSoundNotice(false);
+  }, []);
+
+  useEffect(() => {
+    if (!presentationNotice) return;
+    const timer = window.setTimeout(() => setPresentationNotice(false), 2000);
+    return () => clearTimeout(timer);
+  }, [presentationMode, presentationNotice]);
 
   useEffect(() => {
     if (phase === 'booking' || (phase === 'navigating' && !isPlaying)) voice.stop();
@@ -183,6 +208,7 @@ export const App: React.FC = () => {
 
   const activateTrip = useCallback((nextTrip: ResolvedTrip) => {
     voice.stop();
+    setCleanPlayback(false);
     setTrip(layoutTrip(nextTrip));
     setUnsupportedError(null);
     setPhase('booking');
@@ -276,6 +302,8 @@ export const App: React.FC = () => {
     setInvalidLink(false);
     setPhase('navigating');
     setTau(0);
+    setCleanPlayback(false);
+    setManualScale(null);
     setIsPlaying(true);
     setFollowCamera(true);
     setShowArrivalModal(false);
@@ -306,20 +334,24 @@ export const App: React.FC = () => {
     sfx.driverAccepted();
   }, []);
 
-  // Main 60 FPS Animation Loop
+  // Use the display clock for navigation. Only decorative animation can run slower.
   useEffect(() => {
     let rafId = 0;
     let lastTs = performance.now();
+    let nextFrameAt = 0;
 
     const tick = (now: number) => {
-      if (isMini && (document.hidden || now - lastTs < 32)) {
-        if (document.hidden) lastTs = now;
+      if (document.hidden) return;
+      const st = stateRef.current;
+      if (isMini && now < nextFrameAt - 1) {
         rafId = requestAnimationFrame(tick);
         return;
       }
-      const dt = Math.min(0.08, (now - lastTs) / 1000);
+      const animating = st.isPlaying || st.phase === 'dispatching';
+      const interval = 1000 / (animating ? 60 : 30);
+      nextFrameAt = Math.max(nextFrameAt, now - interval / 2) + interval;
+      const dt = clamp((now - lastTs) / 1000, 0, 0.08);
       lastTs = now;
-      const st = stateRef.current;
 
       setClockSec((c) => c + dt);
 
@@ -356,19 +388,13 @@ export const App: React.FC = () => {
 
         if (nextTau >= trip.geometry.totalTauS - 1e-4) {
           setPhase('arrived');
+          setCleanPlayback(false);
           setIsPlaying(false);
           setShowArrivalModal(true);
           voice.play('arrive', st.mode);
           sfx.arrive();
         }
       }
-
-      const curU = sim.mapUAtTau(st.tau);
-      const carPt = routeGeom.pointAtU(curU);
-      const heading = routeGeom.headingAtU(curU);
-      const chestStart = trip.cameraFocusHints.chestStartTau ?? -1;
-      const chestEnd = trip.cameraFocusHints.chestEndTau ?? -1;
-      const inChest = chestStart >= 0 && st.tau >= chestStart && st.tau <= chestEnd;
 
       if (st.phase === 'booking' || st.phase === 'paying') {
         if (st.followCamera) {
@@ -400,15 +426,18 @@ export const App: React.FC = () => {
           ay: lerp(prev.ay, st.viewport.h * 0.45, alpha),
         }));
       } else if ((st.phase === 'navigating' || st.phase === 'arrived') && st.followCamera) {
+        const curU = sim.mapUAtTau(st.tau);
+        const { chestStartTau, chestEndTau } = trip.cameraFocusHints;
+        const inChest = st.tau >= (chestStartTau ?? Infinity) && st.tau <= (chestEndTau ?? -1);
         const target = getFollowCamera(
           st.viewport.w,
           st.viewport.h,
-          carPt,
-          heading,
+          routeGeom.pointAtU(curU),
+          routeGeom.headingAtU(curU),
           inChest,
           st.phase === 'arrived',
           st.presentationMode,
-          st.zoomBias,
+          st.manualScale,
         );
         const alpha = 1 - Math.exp(-dt * 5.2);
         setCam((prev) => ({
@@ -426,8 +455,18 @@ export const App: React.FC = () => {
       rafId = requestAnimationFrame(tick);
     };
 
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
+    const syncVisibility = () => {
+      cancelAnimationFrame(rafId);
+      lastTs = performance.now();
+      nextFrameAt = 0;
+      if (!document.hidden) rafId = requestAnimationFrame(tick);
+    };
+    syncVisibility();
+    document.addEventListener('visibilitychange', syncVisibility);
+    return () => {
+      cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', syncVisibility);
+    };
   }, [cues, routeGeom, sim, startNavigation, trip]);
 
   const jumpToStationTau = useCallback(
@@ -446,18 +485,28 @@ export const App: React.FC = () => {
   );
 
   const handlePrevStation = useCallback(() => {
+    const { tau } = stateRef.current;
     const prev = [...trip.stations].reverse().find((s) => s.tau < tau - 0.35);
     jumpToStationTau(prev ? prev.tau : 0);
-  }, [jumpToStationTau, tau, trip]);
+  }, [jumpToStationTau, trip]);
 
   const handleNextStation = useCallback(() => {
+    const { tau } = stateRef.current;
     const next = trip.stations.find((s) => s.tau > tau + 0.35);
     jumpToStationTau(next ? next.tau : trip.geometry.totalTauS);
-  }, [jumpToStationTau, tau, trip]);
+  }, [jumpToStationTau, trip]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+      if (cleanPlayback) {
+        if (e.code === 'Escape' || e.code === 'Space') {
+          e.preventDefault();
+          setCleanPlayback(false);
+          if (e.code === 'Space') setIsPlaying(false);
+        }
+        return;
+      }
       if (e.code === 'Space' && (phase === 'navigating' || phase === 'arrived')) {
         e.preventDefault();
         if (phase === 'arrived') {
@@ -474,7 +523,7 @@ export const App: React.FC = () => {
       } else if (e.key.toLowerCase() === 'm') {
         setMode((prev) => (prev === 'story' ? 'anatomy' : 'story'));
       } else if (e.key.toLowerCase() === 'f') {
-        setPresentationMode((p) => !p);
+        togglePresentation();
       } else if (e.code === 'Escape') {
         setSelectedOrganId(null);
         setSelectedNode(null);
@@ -485,31 +534,35 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleNextStation, handlePrevStation, phase, startNavigation]);
+  }, [cleanPlayback, handleNextStation, handlePrevStation, phase, startNavigation, togglePresentation]);
+
+  const handleZoom = useCallback((scale: number) => {
+    const next = clamp(scale, overview.scale, MAX_SCALE);
+    setManualScale(next);
+    setCam(prev => ({ ...prev, scale: next }));
+  }, [overview.scale]);
 
   const handlePanZoom = useCallback((dxWorld: number, dyWorld: number, scaleFactor?: number) => {
+    if (scaleFactor && (phase === 'navigating' || phase === 'arrived')) {
+      handleZoom(cam.scale * scaleFactor);
+      return;
+    }
     setFollowCamera(false);
     setCam((prev) => ({
       ...prev,
       cx: clamp(prev.cx + dxWorld, -600, 1680),
       cy: clamp(prev.cy + dyWorld, -200, 5000),
-      scale: scaleFactor ? clamp(prev.scale * scaleFactor, 0.08, 3.6) : prev.scale,
+      scale: scaleFactor ? clamp(prev.scale * scaleFactor, 0.035, MAX_SCALE) : prev.scale,
       tilt: scaleFactor ? prev.tilt : lerp(prev.tilt, 0, 0.14),
     }));
-  }, []);
+  }, [cam.scale, handleZoom, phase]);
 
   const handleToggleFollow = useCallback(() => {
     sfx.tap();
-    setFollowCamera((prev) => {
-      const next = !prev;
-      if (!next) {
-        setCam(getOverviewCamera(viewport.w, viewport.h, false));
-      } else {
-        setZoomBias(1);
-      }
-      return next;
-    });
-  }, [viewport.h, viewport.w]);
+    if (followCamera) setCam(overview);
+    setManualScale(null);
+    setFollowCamera(!followCamera);
+  }, [followCamera, overview]);
 
   const handleSelectOrganOnMap = useCallback(
     (organId: string) => {
@@ -552,12 +605,14 @@ export const App: React.FC = () => {
 
   return (
     <div style={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden' }}>
-      {soundNotice && (
+      {(soundNotice || presentationNotice) && (
         <div role="status" style={{
           position: 'absolute', top: '40%', left: '50%', transform: 'translateX(-50%)', zIndex: 120,
           background: 'rgba(12,24,44,.94)', color: '#fff', fontSize: 13, fontWeight: 700,
-          padding: '9px 16px', borderRadius: 24, pointerEvents: 'none',
-        }}>{soundLabels[soundMode]}</div>
+          padding: '9px 16px', borderRadius: 24, pointerEvents: 'none', whiteSpace: 'nowrap',
+        }}>{soundNotice ? soundLabels[soundMode] : presentationMode
+          ? '演示已开启 · 隐藏事件卡，减小跟车倾角'
+          : '演示已关闭 · 恢复事件卡和跟车视角'}</div>
       )}
       {invalidLink && (
         <button onClick={() => setInvalidLink(false)} style={{
@@ -570,6 +625,8 @@ export const App: React.FC = () => {
       {/* Whole-Body Interactive Multi-Organ + Full-Vessel Map */}
       <VascularMapView
         trip={trip}
+        routeGeom={routeGeom}
+        cleanPlayback={cleanPlayback}
         nodes={catalog.nodes}
         edges={catalog.edges}
         organs={catalog.organs}
@@ -577,7 +634,11 @@ export const App: React.FC = () => {
         pickMode={pickMode}
         mode={mode}
         phase={phase}
-        cam={cam}
+        cam={{
+          ...cam,
+          ax: cleanPlayback ? viewport.w / 2 : cam.ax,
+          persp: isMini ? 0 : cam.persp,
+        }}
         clockSec={clockSec}
         tau={tau}
         u={u}
@@ -602,6 +663,7 @@ export const App: React.FC = () => {
       {/* Booking / Paying / Dispatching UI with Free O/D Search */}
       {(phase === 'booking' || phase === 'paying' || phase === 'dispatching') && (
         <BookingPanel
+          presentationMode={presentationMode}
           onPanelsChange={setPanels}
           catalog={catalog}
           trip={trip}
@@ -625,10 +687,7 @@ export const App: React.FC = () => {
             setMode((m) => (m === 'story' ? 'anatomy' : 'story'));
           }}
           onToggleSound={toggleSound}
-          onTogglePresentation={() => {
-            sfx.tap();
-            setPresentationMode((p) => !p);
-          }}
+          onTogglePresentation={togglePresentation}
           onStartOrder={handleStartOrder}
           onCancelPayment={() => setPhase('booking')}
           onPaymentComplete={handlePaymentComplete}
@@ -647,9 +706,30 @@ export const App: React.FC = () => {
       )}
 
       {/* Live Navigation HUD */}
-      {(phase === 'navigating' || phase === 'arrived') && (
+      {cleanPlayback ? (
+        <button
+          type="button"
+          className="nav-restore"
+          aria-label="恢复导航界面"
+          onClick={() => setCleanPlayback(false)}
+        />
+      ) : (phase === 'navigating' || phase === 'arrived') && (
         <NavigationOverlay
           trip={trip}
+          sim={sim}
+          viewport={viewport}
+          scale={cam.scale}
+          minScale={overview.scale}
+          onZoom={handleZoom}
+          onCleanPlayback={() => {
+            setSoundNotice(false);
+            setPresentationNotice(false);
+            setSelectedOrganId(null);
+            setSelectedNode(null);
+            setSelectedStation(null);
+            setCleanPlayback(true);
+            setIsPlaying(true);
+          }}
           mode={mode}
           tau={tau}
           isPlaying={isPlaying}
@@ -691,10 +771,7 @@ export const App: React.FC = () => {
             sfx.tap();
             setMode((m) => (m === 'story' ? 'anatomy' : 'story'));
           }}
-          onTogglePresentation={() => {
-            sfx.tap();
-            setPresentationMode((p) => !p);
-          }}
+          onTogglePresentation={togglePresentation}
           onToggleSound={toggleSound}
           onOpenReceipt={() => {
             sfx.tap();

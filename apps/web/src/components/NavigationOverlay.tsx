@@ -4,7 +4,10 @@ import {
   Compass,
   GitBranch,
   LogOut,
+  Maximize,
+  Minus,
   Navigation,
+  Plus,
   Pause,
   Play,
   Presentation,
@@ -17,10 +20,18 @@ import {
 } from 'lucide-react';
 import type { DisplayMode, ManeuverIconKind, ResolvedTrip } from '@vein-taxi/contracts';
 import { TRAFFIC_COLOR } from '@vein-taxi/geometry';
-import { createSimulationModel, formatDistance, formatSpeed } from '@vein-taxi/simulation';
+import { navSidebar } from '../utils/camera';
+import { MAX_SCALE, scaleFromSlider, sliderFromScale } from '../utils/navigation';
+import { type createSimulationModel, formatDistance, formatSpeed } from '@vein-taxi/simulation';
 
 interface NavigationOverlayProps {
   trip: ResolvedTrip;
+  sim: ReturnType<typeof createSimulationModel>;
+  viewport: { w: number; h: number };
+  scale: number;
+  minScale: number;
+  onZoom: (scale: number) => void;
+  onCleanPlayback: () => void;
   mode: DisplayMode;
   tau: number;
   isPlaying: boolean;
@@ -139,6 +150,12 @@ const ManeuverSvg: React.FC<{ kind: ManeuverIconKind; size?: number }> = ({ kind
 
 export const NavigationOverlay: React.FC<NavigationOverlayProps> = ({
   trip,
+  sim,
+  viewport,
+  scale,
+  minScale,
+  onZoom,
+  onCleanPlayback,
   mode,
   tau,
   isPlaying,
@@ -161,11 +178,6 @@ export const NavigationOverlay: React.FC<NavigationOverlayProps> = ({
   onToggleSound,
   onOpenReceipt,
 }) => {
-  const sim = useMemo(
-    () => createSimulationModel(trip.simulation, trip.geometry.totalCm, trip.geometry.totalTauS),
-    [trip],
-  );
-
   const totalCm = trip.geometry.totalCm;
   const totalTau = trip.geometry.totalTauS;
   const curDist = sim.distAt(tau);
@@ -183,7 +195,8 @@ export const NavigationOverlay: React.FC<NavigationOverlayProps> = ({
 
   // Pulmonary tracker
   const pulm = trip.pulmonaryWindow;
-  const showPulm = pulm && tau >= pulm.startTau && tau <= pulm.endTau;
+  const fullBody = !followCamera && scale <= minScale;
+  const showPulm = !fullBody && pulm && tau >= pulm.startTau && tau <= pulm.endTau;
   const pulmStageIdx = showPulm
     ? Math.max(
         0,
@@ -223,17 +236,25 @@ export const NavigationOverlay: React.FC<NavigationOverlayProps> = ({
     info: '#1f4e99',
   };
 
+  const short = viewport.h < 620;
+  const sidebar = navSidebar(viewport.w, viewport.h);
+  const condensed = sidebar && viewport.h < 340;
+  const showEvent = activeEvent && !presentationMode && !fullBody && !(short && showPulm && activeEvent.id === 'gas');
+  const horizontal = !sidebar && viewport.h < 470;
+  const zoom = sliderFromScale(scale, minScale);
+
   return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 45, pointerEvents: 'none' }}>
-      {/* Top Turn-by-Turn Gaode Panel */}
+    <div
+      className={['nav-hud', short && 'nav-short', horizontal && 'nav-horizontal', sidebar && 'nav-side',
+        condensed && 'nav-condensed'].filter(Boolean).join(' ')}
+      style={sidebar ? { gridTemplateColumns: `${sidebar}px minmax(0,1fr)` } : undefined}
+    >
       <div
+        className="nav-directions"
         style={{
-          position: 'absolute',
-          top: 12,
-          left: 12,
-          right: 12,
           maxWidth: presentationMode ? 540 : 460,
           margin: presentationMode ? '0' : '0 auto',
+          width: '100%',
           pointerEvents: 'auto',
           display: 'flex',
           flexDirection: 'column',
@@ -248,10 +269,9 @@ export const NavigationOverlay: React.FC<NavigationOverlayProps> = ({
               border: '1px solid rgba(148, 175, 228, 0.16)',
               boxShadow: '0 14px 36px rgba(0,0,0,0.45)',
               overflow: 'hidden',
-              backdropFilter: 'blur(12px)',
             }}
           >
-            <div style={{ padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 12 }}>
+            <div className="nav-turn">
               <div style={{ flexShrink: 0 }}>
                 <ManeuverSvg kind={isArrived ? 'arrive' : man.icon} size={46} />
               </div>
@@ -264,6 +284,11 @@ export const NavigationOverlay: React.FC<NavigationOverlayProps> = ({
                       {toNext.value}
                     </span>
                     <span style={{ fontSize: 13.5, fontWeight: 600, color: '#cbd5e1' }}>{toNext.unit}后</span>
+                    <button type="button" className="nav-clean" onClick={onCleanPlayback}
+                      title="清屏播放，轻点画面或按 Esc 恢复">
+                      <Maximize size={15} aria-hidden="true" />
+                      清屏播放
+                    </button>
                   </div>
                 )}
                 <div
@@ -292,6 +317,7 @@ export const NavigationOverlay: React.FC<NavigationOverlayProps> = ({
             </div>
 
             <div
+              className="nav-then"
               style={{
                 background: 'rgba(255,255,255,0.06)',
                 padding: '7px 16px',
@@ -335,7 +361,7 @@ export const NavigationOverlay: React.FC<NavigationOverlayProps> = ({
         {/* Pulmonary Circulation 3-Stage Bar */}
         {showPulm && activePulmStage && (
           <div
-            className="animate-float-in"
+            className="animate-float-in nav-detail"
             style={{
               borderRadius: 16,
               background: 'rgba(22, 30, 46, 0.94)',
@@ -344,7 +370,7 @@ export const NavigationOverlay: React.FC<NavigationOverlayProps> = ({
               boxShadow: '0 10px 24px rgba(0,0,0,0.38)',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, fontWeight: 700, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, fontWeight: 700, flexWrap: 'wrap' }}>
               <span style={{ color: '#cbd5e1', paddingRight: 8, borderRight: '1px solid #475569' }}>肺循环</span>
               {pulm.stages.map((st, idx) => (
                 <React.Fragment key={st.name}>
@@ -356,7 +382,7 @@ export const NavigationOverlay: React.FC<NavigationOverlayProps> = ({
                         idx === (pulmStageIdx === -1 ? pulm.stages.length - 1 : pulmStageIdx)
                           ? 'rgba(48, 68, 94, 0.9)'
                           : 'transparent',
-                      padding: '2px 7px',
+                      padding: '2px 4px',
                       borderRadius: 6,
                     }}
                   >
@@ -372,9 +398,9 @@ export const NavigationOverlay: React.FC<NavigationOverlayProps> = ({
         )}
 
         {/* Active Traffic / Medical Event Card */}
-        {activeEvent && !presentationMode && (
+        {showEvent && (
           <div
-            className="animate-float-in"
+            className="animate-float-in nav-detail"
             style={{
               borderRadius: 16,
               background: toneBg[activeEvent.tone] ?? '#1f4e99',
@@ -410,26 +436,12 @@ export const NavigationOverlay: React.FC<NavigationOverlayProps> = ({
         )}
       </div>
 
-      {/* Right Light Column (光柱) + Quick Action Buttons */}
-      <div
-        style={{
-          position: 'absolute',
-          right: 12,
-          top: '50%',
-          transform: 'translateY(-54%)',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          gap: 10,
-          pointerEvents: 'auto',
-        }}
-      >
-        {/* Light Column */}
+      <div className="nav-actions">
         <div
+          className="nav-traffic"
           style={{
             position: 'relative',
             width: 12,
-            height: 150,
             borderRadius: 999,
             background: 'rgba(15, 22, 36, 0.88)',
             border: '2px solid rgba(15, 22, 36, 0.92)',
@@ -509,7 +521,9 @@ export const NavigationOverlay: React.FC<NavigationOverlayProps> = ({
             onClick: onToggleMode,
           },
           {
-            label: '演讲',
+            label: '演示',
+            title: '演示模式 · 隐藏事件卡，减小跟车倾角 (F)',
+            pressed: presentationMode,
             active: presentationMode,
             icon: <Presentation size={15} />,
             onClick: onTogglePresentation,
@@ -526,109 +540,49 @@ export const NavigationOverlay: React.FC<NavigationOverlayProps> = ({
             key={btn.label}
             title={btn.title}
             aria-label={btn.title}
+            aria-pressed={btn.pressed}
             onClick={btn.onClick}
-            style={{
-              width: 46,
-              height: 46,
-              borderRadius: 13,
-              background: btn.active ? 'rgba(47, 123, 255, 0.92)' : 'rgba(24, 31, 46, 0.92)',
-              border: '1px solid rgba(148, 175, 228, 0.18)',
-              color: '#f1f5ff',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 2,
-              boxShadow: '0 6px 16px rgba(0,0,0,0.35)',
-            }}
+            className={btn.active ? 'is-active' : undefined}
           >
             {btn.icon}
-            <span style={{ fontSize: 10, fontWeight: 700 }}>{btn.label}</span>
+            <span>{btn.label}</span>
           </button>
         ))}
       </div>
 
-      {/* Left Speedometer + Clickable Speed Multiplier */}
-      <div
-        style={{
-          position: 'absolute',
-          left: 12,
-          bottom: 132,
-          display: 'flex',
-          alignItems: 'flex-end',
-          gap: 8,
-          pointerEvents: 'auto',
-        }}
-      >
-        <div
-          style={{
-            width: 68,
-            height: 68,
-            borderRadius: '50%',
-            background: '#ffffff',
-            boxShadow: '0 8px 22px rgba(0,0,0,0.42)',
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          <span className="tabular-nums" style={{ fontSize: 22, fontWeight: 900, color: '#111827', lineHeight: 1 }}>
-            {curSpeed.value}
-          </span>
-          <span style={{ fontSize: 10.5, fontWeight: 700, color: '#64748b', marginTop: 2 }}>{curSpeed.unit}</span>
+      <div className="nav-dock">
+        <div className="nav-tools">
+          <div className="nav-speed">
+            <span className="nav-speed-value tabular-nums">
+              {curSpeed.value} <small>{curSpeed.unit}</small>
+            </span>
+            <button onClick={onCycleSpeed} title="点击切换倍速" aria-label={`切换倍速，当前 ${speedMultiplier} 倍`}>
+              <span className="tabular-nums">{speedMultiplier}×</span> 倍速
+            </button>
+          </div>
+          <div className="nav-zoom">
+            <button onClick={() => onZoom(scale / 1.35)} disabled={scale <= minScale} aria-label="缩小地图">
+              <Minus size={18} />
+            </button>
+            <input
+              type="range"
+              aria-label="地图缩放"
+              aria-valuetext={`全览的 ${(scale / minScale).toFixed(1)} 倍`}
+              min={0}
+              max={100}
+              step={0.1}
+              value={zoom}
+              onChange={(e) => onZoom(scaleFromSlider(Number(e.target.value), minScale))}
+            />
+            <button onClick={() => onZoom(scale * 1.35)} disabled={scale >= MAX_SCALE} aria-label="放大地图">
+              <Plus size={18} />
+            </button>
+          </div>
         </div>
 
-        <button
-          onClick={onCycleSpeed}
-          title="点击切换倍速"
-          style={{
-            marginBottom: 8,
-            padding: '7px 12px',
-            borderRadius: 999,
-            background:
-              speedMultiplier < 1
-                ? 'rgba(47, 123, 255, 0.94)'
-                : speedMultiplier > 1
-                  ? 'rgba(245, 183, 42, 0.95)'
-                  : 'rgba(24, 31, 46, 0.92)',
-            border: '1px solid rgba(255,255,255,0.16)',
-            color: speedMultiplier > 1 ? '#111827' : '#ffffff',
-            fontSize: 12.5,
-            fontWeight: 800,
-            boxShadow: '0 6px 16px rgba(0,0,0,0.35)',
-          }}
-        >
-          <span className="tabular-nums">{speedMultiplier}×</span> 倍速
-        </button>
-      </div>
-
-      {/* Bottom Interactive Control Bar */}
-      <div
-        style={{
-          position: 'absolute',
-          left: 12,
-          right: 12,
-          bottom: 12,
-          maxWidth: 620,
-          margin: '0 auto',
-          pointerEvents: 'auto',
-          borderRadius: 22,
-          background: 'rgba(255, 255, 255, 0.98)',
-          color: '#111827',
-          boxShadow: '0 14px 36px rgba(0,0,0,0.45)',
-          padding: '10px 14px 12px',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 8,
-        }}
-      >
-        {/* Scrubbable progress bar with station dots */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span className="tabular-nums" style={{ fontSize: 11.5, fontWeight: 700, color: '#64748b', width: 34 }}>
-            {tau.toFixed(1)}s
-          </span>
-          <div style={{ position: 'relative', flex: 1, height: 18, display: 'flex', alignItems: 'center' }}>
+        <div className="nav-controls">
+          <div className="nav-progress tabular-nums">
+            <span>{tau.toFixed(1)}s</span>
             <input
               type="range"
               min={0}
@@ -637,120 +591,35 @@ export const NavigationOverlay: React.FC<NavigationOverlayProps> = ({
               value={Math.min(totalTau, tau)}
               onChange={(e) => onSeekTau(Number(e.target.value))}
               aria-label="行程进度"
-              style={{ width: '100%', accentColor: '#2563eb', cursor: 'pointer' }}
             />
+            <span>{totalTau.toFixed(0)}s</span>
           </div>
-          <span className="tabular-nums" style={{ fontSize: 11.5, fontWeight: 700, color: '#64748b', width: 34, textAlign: 'right' }}>
-            {totalTau.toFixed(0)}s
-          </span>
-        </div>
-
-        {/* Main bottom buttons & ETA */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <button
-            onClick={onExit}
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              gap: 2,
-              background: 'transparent',
-              color: '#dc2626',
-              padding: '2px 6px',
-            }}
-          >
-            <LogOut size={18} />
-            <span style={{ fontSize: 11, fontWeight: 700 }}>退出</span>
-          </button>
-
-          <div style={{ width: 1, height: 34, background: '#e5e7eb' }} />
-
-          <div style={{ flex: 1, minWidth: 0 }}>
-            {isArrived ? (
-              <div style={{ fontSize: 15, fontWeight: 800, color: '#0f172a' }}>已到达目的地</div>
-            ) : (
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: 5, flexWrap: 'wrap' }}>
-                <span style={{ fontSize: 12.5, fontWeight: 600, color: '#64748b' }}>剩余</span>
-                <span className="tabular-nums" style={{ fontSize: 20, fontWeight: 900, color: '#0f172a' }}>
-                  {remDist.value}
-                </span>
-                <span style={{ fontSize: 12.5, fontWeight: 700, color: '#334155' }}>{remDist.unit}</span>
-                <span className="tabular-nums" style={{ fontSize: 20, fontWeight: 900, color: '#2563eb', marginLeft: 4 }}>
-                  {Math.ceil(eta)}
-                </span>
-                <span style={{ fontSize: 12.5, fontWeight: 700, color: '#2563eb' }}>秒</span>
-              </div>
-            )}
-            <div style={{ fontSize: 11, color: '#64748b', marginTop: 1 }}>
-              空格暂停 · ←/→ 切站 · 点击站点查看解剖卡
+          <div className="nav-playback">
+            <button className="nav-exit" onClick={onExit}>
+              <LogOut size={18} />
+              退出
+            </button>
+            <div className="nav-info">
+              {isArrived ? <strong>已到达目的地</strong> : (
+                <div className="nav-eta">
+                  <span><span className="nav-remaining">剩余 </span><b className="tabular-nums">{remDist.value}</b> {remDist.unit}</span>
+                  <span><span className="nav-remaining-mobile">剩余 </span><b className="tabular-nums">{Math.ceil(eta)}</b> 秒</span>
+                </div>
+              )}
+              <div className="nav-shortcuts">空格暂停 · ←/→ 切站 · 点击站点查看解剖卡</div>
             </div>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <button
-              onClick={onPrevStation}
-              title="上一站 (←)"
-              style={{
-                width: 34,
-                height: 34,
-                borderRadius: 999,
-                background: '#f1f5f9',
-                color: '#1e293b',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <SkipBack size={16} />
+            <button onClick={onPrevStation} title="上一站 (←)" aria-label="上一站">
+              <SkipBack size={18} />
             </button>
-            <button
-              onClick={onTogglePlay}
-              title="播放/暂停 (Space)"
-              style={{
-                width: 40,
-                height: 40,
-                borderRadius: 999,
-                background: 'linear-gradient(90deg, #2b70f6 0%, #3b82f6 100%)',
-                color: '#ffffff',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                boxShadow: '0 4px 12px rgba(37, 99, 235, 0.35)',
-              }}
-            >
-              {isPlaying ? <Pause size={18} /> : <Play size={18} />}
+            <button className="nav-play" onClick={onTogglePlay} title="播放/暂停 (Space)"
+              aria-label={isPlaying ? '暂停' : isArrived ? '重播' : '播放'}>
+              {isPlaying ? <Pause size={20} /> : <Play size={20} />}
             </button>
-            <button
-              onClick={onNextStation}
-              title="下一站 (→)"
-              style={{
-                width: 34,
-                height: 34,
-                borderRadius: 999,
-                background: '#f1f5f9',
-                color: '#1e293b',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <SkipForward size={16} />
+            <button onClick={onNextStation} title="下一站 (→)" aria-label="下一站">
+              <SkipForward size={18} />
             </button>
-            <button
-              onClick={onOpenReceipt}
-              title="查看行程单与海报"
-              style={{
-                width: 34,
-                height: 34,
-                borderRadius: 999,
-                background: '#eef4ff',
-                color: '#2563eb',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <Receipt size={16} />
+            <button className="nav-receipt" onClick={onOpenReceipt} title="查看行程单与海报" aria-label="查看行程单与海报">
+              <Receipt size={19} />
             </button>
           </div>
         </div>

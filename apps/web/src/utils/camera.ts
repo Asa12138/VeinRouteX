@@ -6,12 +6,16 @@ export interface CameraState {
   scale: number;
   rot: number; // deg
   tilt: number; // deg
-  persp: number;
+  persp: number; // 0 for the affine map used in mobile WebViews
   ax: number; // viewport anchor x
   ay: number; // viewport anchor y
 }
 
 export const PERSPECTIVE = 1400;
+
+export function navSidebar(vw: number, vh: number) {
+  return vw >= 540 && vh < 510 ? 316 : 0;
+}
 
 export function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
@@ -41,7 +45,7 @@ export function project(
   const th = (cam.tilt * Math.PI) / 180;
   const y3 = py * Math.cos(th);
   const z3 = py * Math.sin(th);
-  const k = cam.persp / (cam.persp - z3);
+  const k = cam.persp ? cam.persp / (cam.persp - z3) : 1;
   return {
     x: cam.ax + px * k,
     y: cam.ay + y3 * k,
@@ -63,13 +67,14 @@ export function screenDeltaToWorldDelta(cam: CameraState, dsx: number, dsy: numb
 }
 
 export function getOverviewCamera(vw: number, vh: number, booking: boolean, panels = { top: 195, bottom: 140 }): CameraState {
-  const sidebar = booking && vw >= 900 ? 484 : 0;
-  const top = sidebar ? 48 : booking ? panels.top + 36 : vh * 0.06;
-  const bottom = sidebar ? 28 : booking ? panels.bottom + 15 : vh * 0.06;
+  const sidebar = booking ? (vw >= 900 ? 484 : 0) : navSidebar(vw, vh);
+  const rail = !booking && sidebar ? 60 : 0;
+  const top = sidebar ? 48 : booking ? panels.top + 36 : Math.min(164, vh * 0.31);
+  const bottom = sidebar ? 28 : booking ? panels.bottom + 15 : Math.min(166, vh * 0.31);
   const scale = clamp(Math.min((vh - top - bottom) / 4800, (vw - sidebar - 90) / 1850), 0.035, 0.32);
   return {
     cx: 540, cy: 2400, scale, rot: 0, tilt: 0, persp: PERSPECTIVE,
-    ax: (vw + sidebar) / 2, ay: (vh + top - bottom) / 2,
+    ax: (vw + sidebar - rail) / 2, ay: (vh + top - bottom) / 2,
   };
 }
 
@@ -81,12 +86,16 @@ export function getFollowCamera(
   inChest: boolean,
   isArrived: boolean,
   presentationMode: boolean,
-  zoomBias = 1,
+  manualScale: number | null = null,
 ): CameraState {
   const baseScale = Math.min(vw, vh) / 860;
-  const targetScale = clamp((inChest ? 0.92 : isArrived ? 1.55 : 1.38) * baseScale * zoomBias, 0.35, 3.2);
-  const cx = inChest ? lerp(carPos.x, 540, 0.55) : carPos.x;
-  const cy = inChest ? Math.max(1200, carPos.y - 120) : carPos.y;
+  const targetScale = manualScale ?? clamp((inChest ? 0.92 : isArrived ? 1.55 : 1.38) * baseScale, 0.35, 3.2);
+  // Keep the chest framing, but never pan the car behind the controls when zoomed in.
+  const sidebar = navSidebar(vw, vh);
+  const maxX = (vw - sidebar) * 0.22 / targetScale;
+  const maxY = vh * 0.09 / targetScale;
+  const cx = inChest ? carPos.x + clamp((540 - carPos.x) * 0.55, -maxX, maxX) : carPos.x;
+  const cy = inChest ? carPos.y + clamp(Math.max(1200 - carPos.y, -120), -maxY, maxY) : carPos.y;
   const tilt = isArrived ? 14 : inChest ? 16 : presentationMode ? 24 : 34;
   const rot = inChest || isArrived ? 0 : -headingDeg * 0.72;
   return {
@@ -96,7 +105,7 @@ export function getFollowCamera(
     rot,
     tilt,
     persp: PERSPECTIVE,
-    ax: vw / 2,
-    ay: inChest ? vh * 0.52 : vh * 0.62,
+    ax: sidebar ? (vw + sidebar - 60) / 2 : vw / 2,
+    ay: inChest || sidebar ? vh * 0.5 : Math.min(vh * 0.62, Math.max(vh * 0.48, vh - 210)),
   };
 }

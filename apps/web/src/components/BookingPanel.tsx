@@ -46,6 +46,7 @@ interface BookingPanelProps {
   phase: AppPhase;
   mode: DisplayMode;
   soundMode: SoundMode;
+  presentationMode: boolean;
   layers: MapLayers;
   pickMode: 'origin' | 'destination' | null;
   unsupportedError: UnsupportedRouteResponse | null;
@@ -96,6 +97,7 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
   phase,
   mode,
   soundMode,
+  presentationMode,
   layers,
   pickMode,
   unsupportedError,
@@ -320,12 +322,14 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
               </button>
               <button
                 onClick={onTogglePresentation}
-                title="16:9 演示模式"
+                title="演示模式 · 隐藏导航事件卡，减小跟车倾角 (F)"
+                aria-label="演示模式"
+                aria-pressed={presentationMode}
                 style={{
                   width: 30,
                   height: 30,
                   borderRadius: 999,
-                  background: 'rgba(18, 26, 44, 0.9)',
+                  background: presentationMode ? '#2563eb' : 'rgba(18, 26, 44, 0.9)',
                   border: '1px solid rgba(148, 175, 228, 0.22)',
                   color: '#dbeafe',
                   display: 'flex',
