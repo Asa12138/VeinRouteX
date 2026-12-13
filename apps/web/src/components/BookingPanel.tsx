@@ -90,7 +90,7 @@ const SUBSTANCE_EMOJI: Record<SubstanceId, string> = {
   glucose: '🍬',
 };
 
-export const BookingPanel: React.FC<BookingPanelProps> = ({
+export const BookingPanel = React.memo<BookingPanelProps>(({
   onPanelsChange,
   catalog,
   trip,
@@ -1272,7 +1272,7 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
             inset: 0,
             zIndex: 70,
             background: 'rgba(4, 8, 18, 0.64)',
-            backdropFilter: 'blur(4px)',
+            animation: 'shadeIn 0.26s cubic-bezier(0.22, 1, 0.36, 1)',
             display: 'flex',
             alignItems: 'flex-end',
             justifyContent: 'center',
@@ -1620,4 +1620,4 @@ export const BookingPanel: React.FC<BookingPanelProps> = ({
       )}
     </>
   );
-};
+});

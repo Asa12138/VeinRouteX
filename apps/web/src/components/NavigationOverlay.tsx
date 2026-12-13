@@ -148,7 +148,7 @@ const ManeuverSvg: React.FC<{ kind: ManeuverIconKind; size?: number }> = ({ kind
   );
 };
 
-export const NavigationOverlay: React.FC<NavigationOverlayProps> = ({
+export const NavigationOverlay = React.memo<NavigationOverlayProps>(({
   trip,
   sim,
   viewport,
@@ -626,4 +626,4 @@ export const NavigationOverlay: React.FC<NavigationOverlayProps> = ({
       </div>
     </div>
   );
-};
+});

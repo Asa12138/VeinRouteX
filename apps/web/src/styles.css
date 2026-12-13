@@ -76,6 +76,11 @@ button:active {
   }
 }
 
+/* Let the map stay visible until the payment or receipt card appears. */
+@keyframes shadeIn {
+  from { background-color: transparent; }
+}
+
 @keyframes floatIn {
   from {
     opacity: 0;

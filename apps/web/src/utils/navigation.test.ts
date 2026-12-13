@@ -49,11 +49,10 @@ describe('navigation map', () => {
     }
   });
 
-  it('uses the same flat projection for the mini map, its markers and drag distances', () => {
-    const cam = { ...getFollowCamera(360, 700, { x: 280, y: 1400 }, 60, false, false, false), persp: 0 };
+  it('uses the same flat projection for the map, its markers and drag distances', () => {
+    const cam = getFollowCamera(360, 700, { x: 280, y: 1400 }, 60, false, false, false);
     const p = project(cam, 180, 1640);
     const delta = screenDeltaToWorldDelta(cam, p.x - cam.ax, p.y - cam.ay);
-    expect(p.visible).toBe(true);
     expect(delta.x).toBeCloseTo(-100);
     expect(delta.y).toBeCloseTo(240);
   });

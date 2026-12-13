@@ -90,7 +90,7 @@ export const ArrivalModal: React.FC<ArrivalModalProps> = ({
         inset: 0,
         zIndex: 80,
         background: 'rgba(5, 9, 20, 0.72)',
-        backdropFilter: 'blur(6px)',
+        animation: 'shadeIn 0.26s cubic-bezier(0.22, 1, 0.36, 1)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',

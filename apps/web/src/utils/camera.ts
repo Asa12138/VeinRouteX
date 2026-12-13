@@ -6,12 +6,9 @@ export interface CameraState {
   scale: number;
   rot: number; // deg
   tilt: number; // deg
-  persp: number; // 0 for the affine map used in mobile WebViews
   ax: number; // viewport anchor x
   ay: number; // viewport anchor y
 }
-
-export const PERSPECTIVE = 1400;
 
 export function navSidebar(vw: number, vh: number) {
   return vw >= 540 && vh < 510 ? 316 : 0;
@@ -31,30 +28,43 @@ export function lerpAngleDeg(from: number, to: number, t: number): number {
   return from + diff * t;
 }
 
-/** Project a world coordinate (1080 x 4760 space) onto viewport pixels. */
-export function project(
-  cam: CameraState,
-  wx: number,
-  wy: number,
-): { x: number; y: number; depth: number; visible: boolean } {
-  const r = (cam.rot * Math.PI) / 180;
-  const dx = (wx - cam.cx) * cam.scale;
-  const dy = (wy - cam.cy) * cam.scale;
-  const px = dx * Math.cos(r) - dy * Math.sin(r);
-  const py = dx * Math.sin(r) + dy * Math.cos(r);
-  const th = (cam.tilt * Math.PI) / 180;
-  const y3 = py * Math.cos(th);
-  const z3 = py * Math.sin(th);
-  const k = cam.persp ? cam.persp / (cam.persp - z3) : 1;
+export function interpolateCamera(prev: CameraState, target: CameraState, alpha: number, speed = 1): CameraState {
+  // Blend the distance to the target in pixels. Interpolating world coordinates
+  // independently of zoom first magnifies the gap and pushes distant pickups off screen.
+  const scale = lerp(prev.scale, target.scale, alpha);
+  const pan = alpha * target.scale / scale;
+  const follow = speed > 1 ? 1 - Math.pow(1 - pan, Math.sqrt(speed)) : pan;
   return {
-    x: cam.ax + px * k,
-    y: cam.ay + y3 * k,
-    depth: k,
-    visible: k > 0.08 && k < 5.5,
+    cx: lerp(prev.cx, target.cx, follow),
+    cy: lerp(prev.cy, target.cy, follow),
+    scale,
+    rot: lerpAngleDeg(prev.rot, target.rot, alpha),
+    tilt: lerp(prev.tilt, target.tilt, alpha),
+    ax: lerp(prev.ax, target.ax, alpha),
+    ay: lerp(prev.ay, target.ay, alpha),
   };
 }
 
-/** Approximate inverse projection (exact when tilt === 0, accurate near anchor otherwise). */
+/** One affine transform per frame, shared by the viewport SVG and the HTML markers. */
+export function createProjection(cam: CameraState) {
+  const angle = cam.rot * Math.PI / 180;
+  const squash = Math.cos(cam.tilt * Math.PI / 180);
+  const a = cam.scale * Math.cos(angle);
+  const c = -cam.scale * Math.sin(angle);
+  const b = -c * squash;
+  const d = a * squash;
+  const e = cam.ax - a * cam.cx - c * cam.cy;
+  const f = cam.ay - b * cam.cx - d * cam.cy;
+  return {
+    transform: `matrix(${a} ${b} ${c} ${d} ${e} ${f})`,
+    project: (x: number, y: number): Vec2 => ({ x: a * x + c * y + e, y: b * x + d * y + f }),
+  };
+}
+
+export function project(cam: CameraState, wx: number, wy: number): Vec2 {
+  return createProjection(cam).project(wx, wy);
+}
+
 export function screenDeltaToWorldDelta(cam: CameraState, dsx: number, dsy: number): Vec2 {
   const th = (cam.tilt * Math.PI) / 180;
   const cosT = Math.max(0.35, Math.cos(th));
@@ -66,6 +76,17 @@ export function screenDeltaToWorldDelta(cam: CameraState, dsx: number, dsy: numb
   return { x: wx, y: wy };
 }
 
+/** Limit camera lag on sharp turns and seeks, including at maximum zoom. */
+export function keepVehicleInView(cam: CameraState, car: Vec2, viewport: { w: number; h: number }): CameraState {
+  const { w, h } = viewport;
+  const p = project(cam, car.x, car.y);
+  const dx = p.x - clamp(p.x, navSidebar(w, h) + 28, w - 28);
+  const dy = p.y - clamp(p.y, 28, h - 28);
+  if (!dx && !dy) return cam;
+  const offset = screenDeltaToWorldDelta(cam, dx, dy);
+  return { ...cam, cx: cam.cx + offset.x, cy: cam.cy + offset.y };
+}
+
 export function getOverviewCamera(vw: number, vh: number, booking: boolean, panels = { top: 195, bottom: 140 }): CameraState {
   const sidebar = booking ? (vw >= 900 ? 484 : 0) : navSidebar(vw, vh);
   const rail = !booking && sidebar ? 60 : 0;
@@ -73,7 +94,7 @@ export function getOverviewCamera(vw: number, vh: number, booking: boolean, pane
   const bottom = sidebar ? 28 : booking ? panels.bottom + 15 : Math.min(166, vh * 0.31);
   const scale = clamp(Math.min((vh - top - bottom) / 4800, (vw - sidebar - 90) / 1850), 0.035, 0.32);
   return {
-    cx: 540, cy: 2400, scale, rot: 0, tilt: 0, persp: PERSPECTIVE,
+    cx: 540, cy: 2400, scale, rot: 0, tilt: 0,
     ax: (vw + sidebar - rail) / 2, ay: (vh + top - bottom) / 2,
   };
 }
@@ -104,7 +125,6 @@ export function getFollowCamera(
     scale: targetScale,
     rot,
     tilt,
-    persp: PERSPECTIVE,
     ax: sidebar ? (vw + sidebar - 60) / 2 : vw / 2,
     ay: inChest || sidebar ? vh * 0.5 : Math.min(vh * 0.62, Math.max(vh * 0.48, vh - 210)),
   };

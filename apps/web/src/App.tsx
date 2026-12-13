@@ -26,8 +26,9 @@ import {
   clamp,
   getFollowCamera,
   getOverviewCamera,
+  interpolateCamera,
+  keepVehicleInView,
   lerp,
-  lerpAngleDeg,
 } from './utils/camera';
 import { layoutCatalog, layoutTrip } from './data/atlasLayout';
 import { MAX_SCALE } from './utils/navigation';
@@ -161,7 +162,7 @@ export const App: React.FC = () => {
     return () => clearTimeout(timer);
   }, [soundMode, soundNotice]);
 
-  const toggleSound = () => {
+  const toggleSound = useCallback(() => {
     soundTouched.current = true;
     const value = nextSound[soundMode];
     setSoundMode(value);
@@ -172,7 +173,7 @@ export const App: React.FC = () => {
       voice.enabled = true;
       voice.prime();
     }
-  };
+  }, [soundMode]);
 
   const togglePresentation = useCallback(() => {
     sfx.tap();
@@ -300,6 +301,9 @@ export const App: React.FC = () => {
       && trip.carrierId === 'albumin' && trip.originNodeId === 'villi';
     voice.play(pickup ? 'pickup' : 'start', st.mode);
     setInvalidLink(false);
+    if (st.phase === 'arrived' || (st.phase === 'booking' && !st.followCamera)) {
+      setCam(getOverviewCamera(st.viewport.w, st.viewport.h, false));
+    }
     setPhase('navigating');
     setTau(0);
     setCleanPlayback(false);
@@ -339,16 +343,21 @@ export const App: React.FC = () => {
     let rafId = 0;
     let lastTs = performance.now();
     let nextFrameAt = 0;
+    let lastInterval = 0;
 
     const tick = (now: number) => {
       if (document.hidden) return;
       const st = stateRef.current;
-      if (isMini && now < nextFrameAt - 1) {
+      const animating = st.isPlaying || st.phase === 'dispatching';
+      const interval = 1000 / (animating ? 60 : 30);
+      if (interval !== lastInterval) {
+        nextFrameAt = now;
+        lastInterval = interval;
+      }
+      if (now < nextFrameAt - 1) {
         rafId = requestAnimationFrame(tick);
         return;
       }
-      const animating = st.isPlaying || st.phase === 'dispatching';
-      const interval = 1000 / (animating ? 60 : 30);
       nextFrameAt = Math.max(nextFrameAt, now - interval / 2) + interval;
       const dt = clamp((now - lastTs) / 1000, 0, 0.08);
       lastTs = now;
@@ -364,10 +373,12 @@ export const App: React.FC = () => {
         }
       }
 
+      let frameTau = st.tau;
       if (st.phase === 'navigating' && st.isPlaying) {
         const suggestedRate = sim.suggestedRateAtTau(st.tau);
         const effRate = suggestedRate * st.speedMultiplier;
         const nextTau = Math.min(trip.geometry.totalTauS, st.tau + dt * effRate);
+        frameTau = nextTau;
         setTau(nextTau);
         for (const cue of cues) {
           if (st.tau < cue.at && nextTau >= cue.at) voice.play(cue.clip, st.mode);
@@ -400,39 +411,25 @@ export const App: React.FC = () => {
         if (st.followCamera) {
           const target = getOverviewCamera(st.viewport.w, st.viewport.h, true, st.panels);
           const alpha = 1 - Math.exp(-dt * 6.5);
-          setCam((prev) => ({
-            cx: lerp(prev.cx, target.cx, alpha),
-            cy: lerp(prev.cy, target.cy, alpha),
-            scale: lerp(prev.scale, target.scale, alpha),
-            rot: lerpAngleDeg(prev.rot, target.rot, alpha),
-            tilt: lerp(prev.tilt, target.tilt, alpha),
-            persp: target.persp,
-            ax: target.ax,
-            ay: lerp(prev.ay, target.ay, alpha),
-          }));
+          setCam(prev => interpolateCamera(prev, target, alpha));
         }
       } else if (st.phase === 'dispatching') {
         const startPt = routeGeom.pointAtU(0);
         const targetScale = clamp((Math.min(st.viewport.w, st.viewport.h) / 900) * 1.15, 0.5, 1.5);
         const alpha = 1 - Math.exp(-dt * 4.5);
-        setCam((prev) => ({
-          cx: lerp(prev.cx, startPt.x, alpha),
-          cy: lerp(prev.cy, startPt.y, alpha),
-          scale: lerp(prev.scale, targetScale, alpha),
-          rot: lerpAngleDeg(prev.rot, 0, alpha),
-          tilt: lerp(prev.tilt, 12, alpha),
-          persp: prev.persp,
-          ax: st.viewport.w / 2,
-          ay: lerp(prev.ay, st.viewport.h * 0.45, alpha),
-        }));
+        setCam(prev => interpolateCamera(prev, {
+          cx: startPt.x, cy: startPt.y, scale: targetScale, rot: 0, tilt: 12,
+          ax: st.viewport.w / 2, ay: st.viewport.h * 0.45,
+        }, alpha));
       } else if ((st.phase === 'navigating' || st.phase === 'arrived') && st.followCamera) {
-        const curU = sim.mapUAtTau(st.tau);
+        const curU = sim.mapUAtTau(frameTau);
         const { chestStartTau, chestEndTau } = trip.cameraFocusHints;
-        const inChest = st.tau >= (chestStartTau ?? Infinity) && st.tau <= (chestEndTau ?? -1);
+        const inChest = frameTau >= (chestStartTau ?? Infinity) && frameTau <= (chestEndTau ?? -1);
+        const car = routeGeom.pointAtU(curU);
         const target = getFollowCamera(
           st.viewport.w,
           st.viewport.h,
-          routeGeom.pointAtU(curU),
+          car,
           routeGeom.headingAtU(curU),
           inChest,
           st.phase === 'arrived',
@@ -440,16 +437,9 @@ export const App: React.FC = () => {
           st.manualScale,
         );
         const alpha = 1 - Math.exp(-dt * 5.2);
-        setCam((prev) => ({
-          cx: lerp(prev.cx, target.cx, alpha),
-          cy: lerp(prev.cy, target.cy, alpha),
-          scale: lerp(prev.scale, target.scale, alpha),
-          rot: lerpAngleDeg(prev.rot, target.rot, alpha),
-          tilt: lerp(prev.tilt, target.tilt, alpha),
-          persp: target.persp,
-          ax: target.ax,
-          ay: lerp(prev.ay, target.ay, alpha),
-        }));
+        setCam(prev => keepVehicleInView(
+          interpolateCamera(prev, target, alpha, st.speedMultiplier), car, st.viewport,
+        ));
       }
 
       rafId = requestAnimationFrame(tick);
@@ -475,13 +465,18 @@ export const App: React.FC = () => {
       voice.stop();
       lastStationIdxRef.current = trip.stations.reduce((idx, s, i) => s.tau <= clamped ? i : idx, 0);
       setTau(clamped);
+      const st = stateRef.current;
+      if (st.followCamera) {
+        const car = routeGeom.pointAtU(sim.mapUAtTau(clamped));
+        setCam(prev => keepVehicleInView(prev, car, st.viewport));
+      }
       if (phase === 'arrived' && clamped < trip.geometry.totalTauS) {
         setPhase('navigating');
         setShowArrivalModal(false);
       }
       sfx.tap();
     },
-    [phase, trip],
+    [phase, trip, routeGeom, sim],
   );
 
   const handlePrevStation = useCallback(() => {
@@ -539,8 +534,15 @@ export const App: React.FC = () => {
   const handleZoom = useCallback((scale: number) => {
     const next = clamp(scale, overview.scale, MAX_SCALE);
     setManualScale(next);
-    setCam(prev => ({ ...prev, scale: next }));
-  }, [overview.scale]);
+    const st = stateRef.current;
+    const car = routeGeom.pointAtU(sim.mapUAtTau(st.tau));
+    setCam(prev => {
+      if (!st.followCamera) return { ...prev, scale: next };
+      // Zoom around the vehicle so changing the slider cannot throw it off the map.
+      const ratio = prev.scale / next;
+      return { ...prev, scale: next, cx: lerp(car.x, prev.cx, ratio), cy: lerp(car.y, prev.cy, ratio) };
+    });
+  }, [overview.scale, routeGeom, sim]);
 
   const handlePanZoom = useCallback((dxWorld: number, dyWorld: number, scaleFactor?: number) => {
     if (scaleFactor && (phase === 'navigating' || phase === 'arrived')) {
@@ -603,6 +605,65 @@ export const App: React.FC = () => {
     [handlePlanPointToPoint, pickMode, trip],
   );
 
+  const toggleMode = useCallback(() => {
+    sfx.tap();
+    setMode(m => m === 'story' ? 'anatomy' : 'story');
+  }, []);
+
+  const bookingActions = useMemo(() => ({
+    onCancelPayment: () => setPhase('booking'),
+    onUrgeDriver: () => {
+      sfx.tap();
+      voice.play('urge', mode);
+      setUrged(true);
+    },
+    onFocusOverview: () => {
+      sfx.tap();
+      setFollowCamera(true);
+      setCam(getOverviewCamera(viewport.w, viewport.h, true, panels));
+    },
+  }), [mode, viewport, panels]);
+
+  const navigationActions = useMemo(() => ({
+    onCleanPlayback: () => {
+      setSoundNotice(false);
+      setPresentationNotice(false);
+      setSelectedOrganId(null);
+      setSelectedNode(null);
+      setSelectedStation(null);
+      setCleanPlayback(true);
+      setIsPlaying(true);
+    },
+    onExit: () => {
+      sfx.tap();
+      setPhase('booking');
+      setIsPlaying(false);
+      setTau(0);
+      setShowArrivalModal(false);
+      setFollowCamera(true);
+    },
+    onTogglePlay: () => {
+      sfx.tap();
+      if (phase === 'arrived') {
+        startNavigation();
+      } else {
+        setIsPlaying((p) => !p);
+      }
+    },
+    onCycleSpeed: () => {
+      sfx.tap();
+      setSpeedIdx((i) => (i + 1) % SPEED_OPTIONS.length);
+    },
+    onToggleScatter: () => {
+      sfx.tap();
+      setShowScatter((s) => !s);
+    },
+    onOpenReceipt: () => {
+      sfx.tap();
+      setShowArrivalModal(true);
+    },
+  }), [phase, startNavigation]);
+
   return (
     <div style={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden' }}>
       {(soundNotice || presentationNotice) && (
@@ -634,11 +695,7 @@ export const App: React.FC = () => {
         pickMode={pickMode}
         mode={mode}
         phase={phase}
-        cam={{
-          ...cam,
-          ax: cleanPlayback ? viewport.w / 2 : cam.ax,
-          persp: isMini ? 0 : cam.persp,
-        }}
+        cam={cleanPlayback ? { ...cam, ax: viewport.w / 2 } : cam}
         clockSec={clockSec}
         tau={tau}
         u={u}
@@ -673,7 +730,7 @@ export const App: React.FC = () => {
           layers={layers}
           pickMode={pickMode}
           unsupportedError={unsupportedError}
-          dispatchProgress={dispatchProgress}
+          dispatchProgress={Math.round(dispatchProgress * 100) / 100}
           urged={urged}
           onSelectPreset={handleSelectPreset}
           onPlanPointToPoint={handlePlanPointToPoint}
@@ -682,30 +739,17 @@ export const App: React.FC = () => {
           onSetPickMode={setPickMode}
           onToggleLayer={handleToggleLayer}
           onFlyToOrgan={handleFlyToOrgan}
-          onToggleMode={() => {
-            sfx.tap();
-            setMode((m) => (m === 'story' ? 'anatomy' : 'story'));
-          }}
+          onToggleMode={toggleMode}
           onToggleSound={toggleSound}
           onTogglePresentation={togglePresentation}
           onStartOrder={handleStartOrder}
-          onCancelPayment={() => setPhase('booking')}
           onPaymentComplete={handlePaymentComplete}
-          onUrgeDriver={() => {
-            sfx.tap();
-            voice.play('urge', mode);
-            setUrged(true);
-          }}
           onSkipDispatch={startNavigation}
-          onFocusOverview={() => {
-            sfx.tap();
-            setFollowCamera(true);
-            setCam(getOverviewCamera(viewport.w, viewport.h, true, panels));
-          }}
+          {...bookingActions}
         />
       )}
 
-      {/* Live Navigation HUD */}
+      {/* Match the HUD to its 0.05s slider step. Map and simulation keep full precision. */}
       {cleanPlayback ? (
         <button
           type="button"
@@ -718,20 +762,11 @@ export const App: React.FC = () => {
           trip={trip}
           sim={sim}
           viewport={viewport}
-          scale={cam.scale}
+          scale={isPlaying && followCamera && manualScale === null ? Math.round(cam.scale * 1000) / 1000 : cam.scale}
           minScale={overview.scale}
           onZoom={handleZoom}
-          onCleanPlayback={() => {
-            setSoundNotice(false);
-            setPresentationNotice(false);
-            setSelectedOrganId(null);
-            setSelectedNode(null);
-            setSelectedStation(null);
-            setCleanPlayback(true);
-            setIsPlaying(true);
-          }}
           mode={mode}
-          tau={tau}
+          tau={isPlaying ? Math.floor(tau * 20) / 20 : tau}
           isPlaying={isPlaying}
           isArrived={phase === 'arrived'}
           speedMultiplier={speedMultiplier}
@@ -739,44 +774,14 @@ export const App: React.FC = () => {
           showScatter={showScatter}
           presentationMode={presentationMode}
           soundMode={soundMode}
-          onExit={() => {
-            sfx.tap();
-            setPhase('booking');
-            setIsPlaying(false);
-            setTau(0);
-            setShowArrivalModal(false);
-            setFollowCamera(true);
-          }}
-          onTogglePlay={() => {
-            sfx.tap();
-            if (phase === 'arrived') {
-              startNavigation();
-            } else {
-              setIsPlaying((p) => !p);
-            }
-          }}
           onSeekTau={jumpToStationTau}
           onPrevStation={handlePrevStation}
           onNextStation={handleNextStation}
-          onCycleSpeed={() => {
-            sfx.tap();
-            setSpeedIdx((i) => (i + 1) % SPEED_OPTIONS.length);
-          }}
           onToggleFollow={handleToggleFollow}
-          onToggleScatter={() => {
-            sfx.tap();
-            setShowScatter((s) => !s);
-          }}
-          onToggleMode={() => {
-            sfx.tap();
-            setMode((m) => (m === 'story' ? 'anatomy' : 'story'));
-          }}
+          onToggleMode={toggleMode}
           onTogglePresentation={togglePresentation}
           onToggleSound={toggleSound}
-          onOpenReceipt={() => {
-            sfx.tap();
-            setShowArrivalModal(true);
-          }}
+          {...navigationActions}
         />
       )}
 

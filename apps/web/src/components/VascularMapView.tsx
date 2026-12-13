@@ -63,7 +63,8 @@ import {
   seeded,
   smoothPath,
 } from '../data/bodyShapes';
-import { type CameraState, clamp, navSidebar, project, screenDeltaToWorldDelta } from '../utils/camera';
+import { type CameraState, clamp, createProjection, navSidebar, screenDeltaToWorldDelta } from '../utils/camera';
+import { isMini } from '../minitool/platform';
 import { routeWidth } from '../utils/navigation';
 
 const MIRROR = `matrix(-1 0 0 1 ${MIRROR_X} 0)`;
@@ -116,18 +117,65 @@ interface VascularMapViewProps {
   onPanZoom: (dxWorld: number, dyWorld: number, scaleFactor?: number) => void;
 }
 
+const mapDefs = (
+  <defs>
+    <clipPath id="vtHeadNeckClip">
+      <path d={HEAD_PATH} />
+      <path d={EAR_L} />
+      <path d={EAR_L} transform={MIRROR} />
+      <path d={NECK_PATH} />
+      <path d={TORSO_PATH} />
+      <rect x={-2000} y={800} width={5000} height={6000} />
+    </clipPath>
+    <radialGradient id="vtBodyFill" gradientUnits="userSpaceOnUse" cx="540" cy="1800" r="2700">
+      <stop offset="0%" stopColor="#192440" />
+      <stop offset="60%" stopColor="#131b2f" />
+      <stop offset="100%" stopColor="#0d1322" />
+    </radialGradient>
+    <radialGradient id="vtGlowRed">
+      <stop offset="0%" stopColor="#ff4f78" stopOpacity="0.9" />
+      <stop offset="45%" stopColor="#ff4f78" stopOpacity="0.28" />
+      <stop offset="100%" stopColor="#ff4f78" stopOpacity="0" />
+    </radialGradient>
+    <radialGradient id="vtGlowViolet">
+      <stop offset="0%" stopColor="#b07cff" stopOpacity="0.82" />
+      <stop offset="50%" stopColor="#b07cff" stopOpacity="0.22" />
+      <stop offset="100%" stopColor="#b07cff" stopOpacity="0" />
+    </radialGradient>
+    <radialGradient id="vtGlowCyan">
+      <stop offset="0%" stopColor="#5fe0f0" stopOpacity="0.72" />
+      <stop offset="50%" stopColor="#5fe0f0" stopOpacity="0.18" />
+      <stop offset="100%" stopColor="#5fe0f0" stopOpacity="0" />
+    </radialGradient>
+    <radialGradient id="vtMoteArt">
+      <stop offset="0%" stopColor="#ffd8e2" stopOpacity="1" />
+      <stop offset="30%" stopColor="#ff5a82" stopOpacity="0.85" />
+      <stop offset="100%" stopColor="#ff3a6a" stopOpacity="0" />
+    </radialGradient>
+    <radialGradient id="vtMoteVein">
+      <stop offset="0%" stopColor="#e2eeff" stopOpacity="1" />
+      <stop offset="30%" stopColor="#6f9dff" stopOpacity="0.82" />
+      <stop offset="100%" stopColor="#4f7dff" stopOpacity="0" />
+    </radialGradient>
+    <radialGradient id="vtMotePortal">
+      <stop offset="0%" stopColor="#f5e1ff" stopOpacity="1" />
+      <stop offset="32%" stopColor="#c084fc" stopOpacity="0.88" />
+      <stop offset="100%" stopColor="#9333ea" stopOpacity="0" />
+    </radialGradient>
+    <radialGradient id="vtMoteGold">
+      <stop offset="0%" stopColor="#fff8df" stopOpacity="1" />
+      <stop offset="35%" stopColor="#ffc857" stopOpacity="0.88" />
+      <stop offset="100%" stopColor="#ff9e2c" stopOpacity="0" />
+    </radialGradient>
+  </defs>
+);
+
 const capillaries = (
   <g fill="none" stroke="rgba(120, 138, 178, 0.1)" strokeLinecap="round">
-    {CAPILLARIES.map((d, i) => (
-      <path key={`c${i}`} d={d} />
-    ))}
-    {LIMB_CAPILLARIES.map((d, i) => (
-      <path key={`cl${i}`} d={d} />
-    ))}
+    <path d={CAPILLARIES.join(' ')} />
+    <path d={LIMB_CAPILLARIES.join(' ')} />
     <g transform={MIRROR}>
-      {LIMB_CAPILLARIES.map((d, i) => (
-        <path key={`cr${i}`} d={d} />
-      ))}
+      <path d={LIMB_CAPILLARIES.join(' ')} />
     </g>
   </g>
 );
@@ -156,7 +204,7 @@ const LeftLimbs: React.FC<{ fill: string; stroke?: string; sw?: number }> = ({ f
   </>
 );
 
-const Silhouette: React.FC<{ fill: string; stroke?: string; sw?: number }> = ({ fill, stroke, sw }) => (
+const Silhouette = React.memo(({ fill, stroke, sw }: { fill: string; stroke?: string; sw?: number }) => (
   <>
     <LeftLimbs fill={fill} stroke={stroke} sw={sw} />
     <g transform={MIRROR}>
@@ -166,7 +214,7 @@ const Silhouette: React.FC<{ fill: string; stroke?: string; sw?: number }> = ({ 
     <path d={TORSO_PATH} fill={fill} stroke={stroke} strokeWidth={sw} />
     <path d={HEAD_PATH} fill={fill} stroke={stroke} strokeWidth={sw} />
   </>
-);
+));
 
 const PinBadge: React.FC<{ color: string; text: string; scale?: number }> = ({ color, text, scale = 1 }) => (
   <svg width={44 * scale} height={54 * scale} viewBox="-32 -76 64 80" style={{ overflow: 'visible' }}>
@@ -289,8 +337,8 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
     [graphVisuals, layers.arteries, layers.portal, layers.veins],
   );
 
-  const flat = !cam.persp;
-  const compact = flat || viewport.w < 700;
+  const compact = isMini || viewport.w < 700;
+  const { transform, project } = createProjection(cam);
   const s = cam.scale;
   // Avoid updating every stroke for subpixel changes at the end of a camera transition.
   const strokeScale = Math.max(0.035, Math.round(s * 1000) / 1000);
@@ -305,15 +353,19 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
     main: routeGeom.pathSlice(0, Math.min(1, walkU)),
     walk: routeGeom.pathSlice(walkU, 1),
     crossing: crossing && routeGeom.pathSlice(crossing.fromU, crossing.toU),
+    crossingParts: crossing ? trip.geometry.trafficRanges.flatMap(range => {
+      const start = Math.max(range.u0, crossing.fromU);
+      const end = Math.min(range.u1, crossing.toU);
+      return start < end ? [{ start, end, kind: range.kind, d: routeGeom.pathSlice(start, end) }] : [];
+    }) : [],
     segments: trip.geometry.trafficRanges.filter(r => r.kind !== 'walk').map(r => ({
-      ...r, d: routeGeom.pathSlice(r.u0, r.u1),
+      ...r, d: routeGeom.pathSlice(r.u0, r.u1), startArc: routeGeom.arcAtU(r.u0),
     })),
   }), [routeGeom, trip, crossing, walkU]);
 
-  const onScreen = (x: number, y: number) => {
-    const p = project(cam, x, y);
-    return p.visible && p.x >= -16 && p.x <= viewport.w + 16 && p.y >= -16 && p.y <= viewport.h + 16;
-  };
+  const inView = (p: { x: number; y: number }, margin: number) =>
+    p.x >= -margin && p.x <= viewport.w + margin && p.y >= -margin && p.y <= viewport.h + margin;
+  const onScreen = (x: number, y: number) => inView(project(x, y), 16);
 
   // Heartbeat + breathing
   const beat = ((clockSec / 0.82) % 1 + 1) % 1;
@@ -327,7 +379,7 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
   const moteAlpha = 0.86 - 0.36 * zoomedOut;
   const motes: Array<{ x: number; y: number; r: number; o: number; tone: 'art' | 'vein' | 'portal' }> = [];
   for (const item of visibleEdges) {
-    if (!item.motes.length || (compact && !item.edge.major && s < 0.75)) continue;
+    if (!item.motes.length || (!item.edge.major && s < (compact ? 0.75 : 0.35))) continue;
     const cyc = (clockSec * item.speed) / Math.max(1, item.sampled.length);
     const tone: 'art' | 'vein' | 'portal' = item.isPortal
       ? 'portal'
@@ -351,11 +403,12 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
   }
 
   // Chevrons along remaining active route
+  const routePx = routeWidth(strokeScale, isNav);
   const spacing = wW(58);
   const chevrons: Array<{ x: number; y: number; a: number; o: number }> = [];
   const maxRouteArc = routeGeom.totalArc;
-  for (let arc = spacing * 0.5; arc < maxRouteArc - spacing * 0.25; arc += spacing) {
-    if (isNav && arc < carArc + wW(20)) continue;
+  const firstArrow = Math.max(0, Math.ceil((carArc + wW(20)) / spacing - 0.5));
+  for (let arc = (firstArrow + 0.5) * spacing; routePx >= 4 && arc < maxRouteArc - spacing * 0.25; arc += spacing) {
     const cu = routeGeom.uAtArc(arc);
     if (cu > walkU) break;
     const p = routeGeom.pointAtU(cu);
@@ -376,6 +429,7 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
       for (let k = 0; k < count; k++) {
         const phaseFrac = ((elapsed * 0.22 + k / count) % 1 + 1) % 1;
         const [bx, by] = pointAtArc(br.sampled, phaseFrac * br.sampled.length);
+        if (!onScreen(bx, by)) continue;
         const fade = Math.sin(Math.PI * phaseFrac) * clamp(elapsed / 0.8, 0, 1);
         scatterMotes.push({ x: bx, y: by, color: br.color, o: fade * 0.9 });
       }
@@ -383,18 +437,20 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
   }
 
   const overview = !isNav && s < 0.28;
-  // Reuse vessel paths across camera moves. Only zoom and layer changes affect them.
+  // A shared SVG length unit lets zoom update one group instead of rewriting
+  // both strokes on every vessel. Keep the inherited size above mobile font minima.
   const vesselScale = clamp(1.45, 0.22 / strokeScale, 1 / strokeScale);
   const ink = vesselScale * strokeScale;
+  const vesselUnit = 64;
   const vessels = useMemo(() => (
-    <g clipPath="url(#vtHeadNeckClip)" fill="none" strokeLinecap="round" strokeLinejoin="round">
+    <>
       {visibleEdges.map((item) => (
         <path
           key={`ec-${item.edge.id}`}
           d={item.d}
           stroke="#0b101b"
           strokeOpacity={0.85}
-          strokeWidth={(item.baseWidth + 3) * vesselScale}
+          strokeWidth={`${(item.baseWidth + 3) / vesselUnit}em`}
         />
       ))}
       {visibleEdges.map((item) => (
@@ -403,72 +459,71 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
           d={item.d}
           stroke={item.color}
           strokeOpacity={item.edge.major ? 0.9 : 0.72}
-          strokeWidth={item.baseWidth * vesselScale}
-          strokeDasharray={item.edge.kind === 'tissue' ? `${4 * vesselScale} ${6 * vesselScale}` : undefined}
+          strokeWidth={`${item.baseWidth / vesselUnit}em`}
+          strokeDasharray={item.edge.kind === 'tissue' ? `${4 / vesselUnit}em ${6 / vesselUnit}em` : undefined}
         />
       ))}
-    </g>
-  ), [visibleEdges, vesselScale]);
+    </>
+  ), [visibleEdges]);
   const pinScale = overview ? 0.58 : isNav ? 0.85 : 1;
-  const routePx = routeWidth(strokeScale, isNav);
   const routeW = wW(routePx);
   const casingW = routeW * 1.4;
   const routeFlowOffset = -((clockSec * 240) % 600);
-  // WebViews use a viewport-sized SVG with tilt folded into its 2D transform.
-  // Its projection must match project() so HTML pins stay on the vessels.
-  const planeW = flat ? viewport.w : 3000;
-  const planeH = flat ? viewport.h : 4900;
-  const ox = flat ? cam.ax : planeW / 2;
-  const oy = flat ? cam.ay : 3300;
-  const sy = flat ? s * Math.cos(cam.tilt * Math.PI / 180) : s;
-  const transform = `translate(${ox} ${oy}) scale(${s.toFixed(5)} ${sy.toFixed(5)}) rotate(${cam.rot.toFixed(3)}) translate(${(-cam.cx).toFixed(2)} ${(-cam.cy).toFixed(2)})`;
 
   // Projected vehicle & start/end markers
   const startPt = routeGeom.pointAtU(0);
   const endPt = routeGeom.pointAtU(1);
-  const startProj = project(cam, startPt.x, startPt.y);
-  const endProj = project(cam, endPt.x, endPt.y);
+  const startProj = project(startPt.x, startPt.y);
+  const endProj = project(endPt.x, endPt.y);
 
   const carPt = routeGeom.pointAtU(navU);
   const carBefore = routeGeom.pointAtU(Math.max(0, navU - 0.004));
   const carAfter = routeGeom.pointAtU(Math.min(1, navU + 0.004));
-  const carProj = project(cam, carPt.x, carPt.y);
-  const nextProj = project(cam, carAfter.x, carAfter.y);
-  const prevProj = project(cam, carBefore.x, carBefore.y);
+  const carProj = project(carPt.x, carPt.y);
+  const nextProj = project(carAfter.x, carAfter.y);
+  const prevProj = project(carBefore.x, carBefore.y);
   const carScreenHeading = (Math.atan2(nextProj.x - prevProj.x, prevProj.y - nextProj.y) * 180) / Math.PI;
 
   const drvFrom = trip.booking.driverFrom;
   const dq = clamp(dispatchProgress, 0, 1);
   const drvX = drvFrom.x + (startPt.x - drvFrom.x) * dq + Math.sin(dq * Math.PI) * -38;
   const drvY = drvFrom.y + (startPt.y - drvFrom.y) * dq + Math.sin(dq * Math.PI) * 26;
-  const drvProj = project(cam, drvX, drvY);
+  const drvProj = project(drvX, drvY);
 
   const chestStart = trip.cameraFocusHints.chestStartTau ?? -1;
   const chestEnd = trip.cameraFocusHints.chestEndTau ?? -1;
   const inChest = chestStart >= 0 && tau >= chestStart && tau <= chestEnd;
 
-  const heartProj = project(cam, HEART_CENTER.x, HEART_CENTER.y);
+  const heartProj = project(HEART_CENTER.x, HEART_CENTER.y);
   const heartDist = Math.hypot(cam.cx - HEART_CENTER.x, cam.cy - HEART_CENTER.y);
   const heartNear = Math.exp(-Math.pow(heartDist / 700, 2));
   const heartGlowAlpha = (0.04 + 0.1 * heartNear) * (0.7 + 0.55 * lub + 0.25 * dub);
 
   const routeNodeSet = useMemo(() => new Set(trip.stations.map((st) => st.nodeId)), [trip.stations]);
 
+  // Move labels without laying out their text again or repainting blurred shadows.
+  const labelPosition = (p: { x: number; y: number }) => ({
+    left: 0, top: 0,
+    transform: `translate(${p.x.toFixed(2)}px, ${p.y.toFixed(2)}px) translate(-50%, -50%)`,
+  });
+
   // Reserve navigation labels in route order before drawing secondary landmarks.
   // Use font metrics rather than forcing synchronous layout on every camera tick.
   const occupied = [
     { x: carProj.x, y: carProj.y, halfWidth: 23, halfHeight: 24 },
-    ...[startProj, endProj].filter(p => p.visible).map(p => ({
+    ...[startProj, endProj].filter(p => inView(p, 54)).map(p => ({
       x: p.x, y: p.y - 24 * pinScale, halfWidth: 21 * pinScale, halfHeight: 26 * pinScale,
     })),
   ];
   function placeLabel(p: { x: number; y: number }, text: string, station: boolean) {
-    if (!isNav || !compact) return true;
+    if (!isNav) return true;
     const halfWidth = (station ? 17 : 14) + text.length * (station ? 6 : 5.5);
     const halfHeight = station ? 14 : 13;
     const sidebar = navSidebar(viewport.w, viewport.h);
+    const center = Math.abs(p.x - viewport.w / 2) - halfWidth;
     if (p.x - halfWidth < sidebar + 12 || p.x + halfWidth > viewport.w - 64 ||
-        p.y < (sidebar ? 20 : 146) || p.y > viewport.h - (sidebar ? 20 : 174)) return false;
+        (!sidebar && (compact || center < 230) && p.y < 146) ||
+        (!sidebar && (compact || center < 310) && p.y > viewport.h - 174)) return false;
     if (occupied.some(box => Math.abs(p.x - box.x) < halfWidth + box.halfWidth + 4 &&
         Math.abs(p.y - box.y) < halfHeight + box.halfHeight)) return false;
     occupied.push({ x: p.x, y: p.y, halfWidth, halfHeight });
@@ -477,8 +532,8 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
 
   const stationPins = overview || cleanPlayback ? [] : trip.stations.flatMap((st, idx) => {
     if (idx === 0 || idx === trip.stations.length - 1) return [];
-    const q = project(cam, st.x, st.y);
-    if (!q.visible || q.y < 52 || q.y > viewport.h - 48 || q.x < -30 || q.x > viewport.w + 30) return [];
+    const q = project(st.x, st.y);
+    if (q.y < 52 || q.y > viewport.h - 48 || q.x < -30 || q.x > viewport.w + 30) return [];
     const isSelected = selectedStationId === st.nodeId;
     if (!(isSelected || st.highlightBadge || inChest || cam.scale >= 0.4)) return [];
     const label = mode === 'story' ? st.nameStory : st.nameAnatomy;
@@ -553,601 +608,535 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
         touchAction: 'none',
       }}
     >
-      <div
-        style={{
-          position: 'absolute',
-          inset: 0,
-          perspective: flat ? undefined : `${cam.persp}px`,
-          perspectiveOrigin: flat ? undefined : `${cam.ax}px ${cam.ay}px`,
-        }}
-      >
-        <div
-          style={{
-            position: 'absolute',
-            left: cam.ax - ox,
-            top: cam.ay - oy,
-            width: planeW,
-            height: planeH,
-            transformOrigin: flat ? undefined : `${ox}px ${oy}px`,
-            transform: flat ? undefined : `rotateX(${cam.tilt.toFixed(3)}deg)`,
-          }}
-        >
-          <svg width={planeW} height={planeH} style={{ display: 'block' }}>
-            <defs>
-              <clipPath id="vtHeadNeckClip">
-                <path d={HEAD_PATH} />
-                <path d={EAR_L} />
-                <path d={EAR_L} transform={MIRROR} />
-                <path d={NECK_PATH} />
-                <path d={TORSO_PATH} />
-                <rect x={-2000} y={800} width={5000} height={6000} />
-              </clipPath>
-              <radialGradient id="vtBodyFill" gradientUnits="userSpaceOnUse" cx="540" cy="1800" r="2700">
-                <stop offset="0%" stopColor="#192440" />
-                <stop offset="60%" stopColor="#131b2f" />
-                <stop offset="100%" stopColor="#0d1322" />
-              </radialGradient>
-              <radialGradient id="vtGlowRed">
-                <stop offset="0%" stopColor="#ff4f78" stopOpacity="0.9" />
-                <stop offset="45%" stopColor="#ff4f78" stopOpacity="0.28" />
-                <stop offset="100%" stopColor="#ff4f78" stopOpacity="0" />
-              </radialGradient>
-              <radialGradient id="vtGlowViolet">
-                <stop offset="0%" stopColor="#b07cff" stopOpacity="0.82" />
-                <stop offset="50%" stopColor="#b07cff" stopOpacity="0.22" />
-                <stop offset="100%" stopColor="#b07cff" stopOpacity="0" />
-              </radialGradient>
-              <radialGradient id="vtGlowCyan">
-                <stop offset="0%" stopColor="#5fe0f0" stopOpacity="0.72" />
-                <stop offset="50%" stopColor="#5fe0f0" stopOpacity="0.18" />
-                <stop offset="100%" stopColor="#5fe0f0" stopOpacity="0" />
-              </radialGradient>
-              <radialGradient id="vtMoteArt">
-                <stop offset="0%" stopColor="#ffd8e2" stopOpacity="1" />
-                <stop offset="30%" stopColor="#ff5a82" stopOpacity="0.85" />
-                <stop offset="100%" stopColor="#ff3a6a" stopOpacity="0" />
-              </radialGradient>
-              <radialGradient id="vtMoteVein">
-                <stop offset="0%" stopColor="#e2eeff" stopOpacity="1" />
-                <stop offset="30%" stopColor="#6f9dff" stopOpacity="0.82" />
-                <stop offset="100%" stopColor="#4f7dff" stopOpacity="0" />
-              </radialGradient>
-              <radialGradient id="vtMotePortal">
-                <stop offset="0%" stopColor="#f5e1ff" stopOpacity="1" />
-                <stop offset="32%" stopColor="#c084fc" stopOpacity="0.88" />
-                <stop offset="100%" stopColor="#9333ea" stopOpacity="0" />
-              </radialGradient>
-              <radialGradient id="vtMoteGold">
-                <stop offset="0%" stopColor="#fff8df" stopOpacity="1" />
-                <stop offset="35%" stopColor="#ffc857" stopOpacity="0.88" />
-                <stop offset="100%" stopColor="#ff9e2c" stopOpacity="0" />
-              </radialGradient>
-            </defs>
+      <svg width={viewport.w} height={viewport.h} style={{ display: 'block' }}>
+        {mapDefs}
 
-            <g transform={transform}>
-              {/* Full-body silhouette */}
-              <Silhouette fill="#273659" stroke="#54739a" sw={wW(overview ? 2.6 : 4.5)} />
-              <Silhouette fill="url(#vtBodyFill)" />
+        <g transform={transform}>
+          {/* Full-body silhouette */}
+          <Silhouette fill="#273659" stroke="#54739a" sw={wW(overview ? 2.6 : 4.5)} />
+          <Silhouette fill="url(#vtBodyFill)" />
 
-              {/* Skeletal & musculoskeletal guide lines */}
-              {layers.skeleton && (
-                <g fill="none" stroke="rgba(155, 178, 228, 0.1)" strokeWidth={wW(1.5)} strokeLinecap="round">
-                  {DETAIL_LEFT.map((d, i) => (
-                    <path key={`dl${i}`} d={d} />
-                  ))}
-                  <g transform={MIRROR}>
-                    {DETAIL_LEFT.map((d, i) => (
-                      <path key={`dr${i}`} d={d} />
-                    ))}
-                    {LIMB_DETAIL_LEFT.map((d, i) => (
-                      <path key={`lr${i}`} d={d} />
-                    ))}
-                  </g>
-                  {LIMB_DETAIL_LEFT.map((d, i) => (
-                    <path key={`ll${i}`} d={d} />
-                  ))}
-                  {DETAIL_CENTER.map((d, i) => (
-                    <path key={`dc${i}`} d={d} />
-                  ))}
-                </g>
-              )}
+          {/* Skeletal & musculoskeletal guide lines */}
+          {layers.skeleton && (
+            <g fill="none" stroke="rgba(155, 178, 228, 0.1)" strokeWidth={wW(1.5)} strokeLinecap="round">
+              {DETAIL_LEFT.map((d, i) => (
+                <path key={`dl${i}`} d={d} />
+              ))}
+              <g transform={MIRROR}>
+                {DETAIL_LEFT.map((d, i) => (
+                  <path key={`dr${i}`} d={d} />
+                ))}
+                {LIMB_DETAIL_LEFT.map((d, i) => (
+                  <path key={`lr${i}`} d={d} />
+                ))}
+              </g>
+              {LIMB_DETAIL_LEFT.map((d, i) => (
+                <path key={`ll${i}`} d={d} />
+              ))}
+              {DETAIL_CENTER.map((d, i) => (
+                <path key={`dc${i}`} d={d} />
+              ))}
+            </g>
+          )}
 
-              {/* Organ ambient glows */}
-              {layers.organs && (
-                <>
-                  <circle cx={HEART_CENTER.x} cy={HEART_CENTER.y} r={300} fill="url(#vtGlowRed)" opacity={0.14 + 0.08 * lub + 0.04 * dub} />
-                  <circle cx={LIVER_CENTER.x} cy={LIVER_CENTER.y} r={250} fill="url(#vtGlowViolet)" opacity={0.22} />
-                  <circle cx={265} cy={1275} r={210} fill="url(#vtGlowCyan)" opacity={0.12 + 0.06 * breathe} />
-                  <circle cx={815} cy={1275} r={210} fill="url(#vtGlowCyan)" opacity={0.12 + 0.06 * breathe} />
-                  <circle cx={540} cy={300} r={280} fill="url(#vtGlowViolet)" opacity={0.12} />
-                </>
-              )}
+          {/* Organ ambient glows */}
+          {layers.organs && (
+            <>
+              <circle cx={HEART_CENTER.x} cy={HEART_CENTER.y} r={300} fill="url(#vtGlowRed)" opacity={0.14 + 0.08 * lub + 0.04 * dub} />
+              <circle cx={LIVER_CENTER.x} cy={LIVER_CENTER.y} r={250} fill="url(#vtGlowViolet)" opacity={0.22} />
+              <circle cx={265} cy={1275} r={210} fill="url(#vtGlowCyan)" opacity={0.12 + 0.06 * breathe} />
+              <circle cx={815} cy={1275} r={210} fill="url(#vtGlowCyan)" opacity={0.12 + 0.06 * breathe} />
+              <circle cx={540} cy={300} r={280} fill="url(#vtGlowViolet)" opacity={0.12} />
+            </>
+          )}
 
-              {/* Full Multi-Organ Interactive Layer (18+ Clickable Organs) */}
-              {layers.organs && (
-                <>
-                  {/* Ureters & Bladder */}
-                  <g fill="none" stroke="rgba(250, 204, 21, 0.22)" strokeWidth={wW(2.4)} strokeLinecap="round">
-                    {URETER_PATHS.map((d, i) => (
-                      <path key={`ur${i}`} d={d} />
-                    ))}
-                  </g>
-                  <g onClick={organClick('bladder')} style={{ cursor: 'pointer' }}>
-                    <path
-                      d={BLADDER_PATH}
-                      fill={selectedOrganId === 'bladder' ? 'rgba(250, 204, 21, 0.34)' : 'rgba(234, 179, 8, 0.16)'}
-                      stroke={organStroke('bladder', 'rgba(250, 204, 21, 0.42)', '#fde047')}
-                      strokeWidth={organWidth('bladder')}
-                    />
-                  </g>
+          {/* Full Multi-Organ Interactive Layer (18+ Clickable Organs) */}
+          {layers.organs && (
+            <>
+              {/* Ureters & Bladder */}
+              <g fill="none" stroke="rgba(250, 204, 21, 0.22)" strokeWidth={wW(2.4)} strokeLinecap="round">
+                {URETER_PATHS.map((d, i) => (
+                  <path key={`ur${i}`} d={d} />
+                ))}
+              </g>
+              <g onClick={organClick('bladder')} style={{ cursor: 'pointer' }}>
+                <path
+                  d={BLADDER_PATH}
+                  fill={selectedOrganId === 'bladder' ? 'rgba(250, 204, 21, 0.34)' : 'rgba(234, 179, 8, 0.16)'}
+                  stroke={organStroke('bladder', 'rgba(250, 204, 21, 0.42)', '#fde047')}
+                  strokeWidth={organWidth('bladder')}
+                />
+              </g>
 
-                  {/* Large Intestine / Colon */}
-                  <g onClick={organClick('colon')} style={{ cursor: 'pointer' }}>
-                    <path
-                      d={COLON_PATH}
-                      fill="none"
-                      stroke={selectedOrganId === 'colon' ? 'rgba(134, 239, 172, 0.34)' : 'rgba(130, 175, 115, 0.18)'}
-                      strokeWidth={46}
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                    <path
-                      d={COLON_PATH}
-                      fill="none"
-                      stroke={organStroke('colon', 'rgba(148, 205, 130, 0.36)', '#86efac')}
-                      strokeWidth={wW(selectedOrganId === 'colon' ? 2.6 : 1.3)}
-                      strokeDasharray={`${wW(12)} ${wW(10)}`}
-                    />
-                  </g>
+              {/* Large Intestine / Colon */}
+              <g onClick={organClick('colon')} style={{ cursor: 'pointer' }}>
+                <path
+                  d={COLON_PATH}
+                  fill="none"
+                  stroke={selectedOrganId === 'colon' ? 'rgba(134, 239, 172, 0.34)' : 'rgba(130, 175, 115, 0.18)'}
+                  strokeWidth={46}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d={COLON_PATH}
+                  fill="none"
+                  stroke={organStroke('colon', 'rgba(148, 205, 130, 0.36)', '#86efac')}
+                  strokeWidth={wW(selectedOrganId === 'colon' ? 2.6 : 1.3)}
+                  strokeDasharray={`${wW(12)} ${wW(10)}`}
+                />
+              </g>
 
-                  {/* Small Intestine */}
-                  <g onClick={organClick('intestine')} style={{ cursor: 'pointer' }}>
-                    <path
-                      d={GUT_PATH}
-                      fill={selectedOrganId === 'intestine' ? 'rgba(130, 195, 110, 0.32)' : 'rgba(120, 155, 92, 0.17)'}
-                      stroke={organStroke('intestine', 'rgba(150, 195, 115, 0.36)', '#a3e635')}
-                      strokeWidth={organWidth('intestine')}
-                    />
-                    {[0, 1, 2, 3].map((i) => (
-                      <path
-                        key={i}
-                        d={`M ${414 + i * 8} ${2074 + i * 39} C 470 ${2048 + i * 39}, 596 ${2100 + i * 39}, ${644 - i * 10} ${2068 + i * 39}`}
-                        fill="none"
-                        stroke="rgba(170, 215, 130, 0.22)"
-                        strokeWidth={wW(1.8)}
-                      />
-                    ))}
-                  </g>
-
-                  {/* Kidneys + Adrenal Glands */}
-                  {KIDNEYS.map((k, i) => (
-                    <g
-                      key={k.organId}
-                      onClick={organClick(k.organId)}
-                      style={{ cursor: 'pointer' }}
-                      transform={`translate(${k.x} ${k.y}) rotate(${k.rot})${i === 1 ? ' scale(-1 1)' : ''}`}
-                    >
-                      <path
-                        d={KIDNEY_PATH}
-                        fill={selectedOrganId === k.organId ? 'rgba(244, 148, 108, 0.36)' : 'rgba(215, 120, 90, 0.18)'}
-                        stroke={organStroke(k.organId, 'rgba(240, 155, 125, 0.42)', '#ffab85')}
-                        strokeWidth={organWidth(k.organId)}
-                      />
-                    </g>
-                  ))}
-                  <g onClick={organClick('adrenal')} style={{ cursor: 'pointer' }}>
-                    <path
-                      d={ADRENAL_RIGHT_PATH}
-                      fill={selectedOrganId === 'adrenal' ? 'rgba(251, 191, 36, 0.4)' : 'rgba(245, 158, 11, 0.22)'}
-                      stroke={organStroke('adrenal', 'rgba(251, 191, 36, 0.45)', '#fcd34d')}
-                      strokeWidth={organWidth('adrenal', 1.3)}
-                    />
-                    <path
-                      d={ADRENAL_LEFT_PATH}
-                      fill={selectedOrganId === 'adrenal' ? 'rgba(251, 191, 36, 0.4)' : 'rgba(245, 158, 11, 0.22)'}
-                      stroke={organStroke('adrenal', 'rgba(251, 191, 36, 0.45)', '#fcd34d')}
-                      strokeWidth={organWidth('adrenal', 1.3)}
-                    />
-                  </g>
-
-                  {/* Pancreas (retroperitoneal) */}
-                  <g onClick={organClick('pancreas')} style={{ cursor: 'pointer' }}>
-                    <path
-                      d={PANCREAS_PATH}
-                      fill={selectedOrganId === 'pancreas' ? 'rgba(253, 224, 71, 0.34)' : 'rgba(234, 179, 8, 0.17)'}
-                      stroke={organStroke('pancreas', 'rgba(250, 204, 21, 0.42)', '#fef08a')}
-                      strokeWidth={organWidth('pancreas')}
-                    />
-                  </g>
-
-                  {/* Spleen (anatomical left upper quadrant / viewer right) */}
-                  <g onClick={organClick('spleen')} style={{ cursor: 'pointer' }}>
-                    <path
-                      d={SPLEEN_PATH}
-                      fill={selectedOrganId === 'spleen' ? 'rgba(217, 70, 239, 0.34)' : 'rgba(180, 75, 145, 0.22)'}
-                      stroke={organStroke('spleen', 'rgba(232, 121, 249, 0.45)', '#f0abfc')}
-                      strokeWidth={organWidth('spleen')}
-                    />
-                  </g>
-
-                  {/* Stomach (anatomical left / viewer right) */}
-                  <g onClick={organClick('stomach')} style={{ cursor: 'pointer' }}>
-                    <path
-                      d={STOMACH_PATH}
-                      fill={selectedOrganId === 'stomach' ? 'rgba(251, 146, 60, 0.34)' : 'rgba(235, 155, 102, 0.17)'}
-                      stroke={organStroke('stomach', 'rgba(251, 176, 124, 0.4)', '#fdba74')}
-                      strokeWidth={organWidth('stomach')}
-                    />
-                  </g>
-
-                  {/* Gallbladder */}
-                  <g onClick={organClick('gallbladder')} style={{ cursor: 'pointer' }}>
-                    <path
-                      d={GALLBLADDER_PATH}
-                      fill={selectedOrganId === 'gallbladder' ? 'rgba(52, 211, 153, 0.42)' : 'rgba(16, 185, 129, 0.24)'}
-                      stroke={organStroke('gallbladder', 'rgba(52, 211, 153, 0.5)', '#6ee7b7')}
-                      strokeWidth={organWidth('gallbladder', 1.4)}
-                    />
-                  </g>
-
-                  {/* Liver + CYP450 Scanner Pulse */}
-                  <g onClick={organClick('liver')} style={{ cursor: 'pointer' }}>
-                    <path
-                      d={LIVER_PATH}
-                      fill={selectedOrganId === 'liver' ? 'rgba(180, 125, 255, 0.34)' : 'rgba(150, 100, 220, 0.19)'}
-                      stroke={organStroke('liver', 'rgba(180, 130, 240, 0.44)', '#d8b4fe')}
-                      strokeWidth={organWidth('liver')}
-                    />
-                    {[0, 0.5].map((off, i) => {
-                      const p = (((clockSec * 0.45 + off) % 1) + 1) % 1;
-                      return (
-                        <circle
-                          key={i}
-                          cx={LIVER_CENTER.x}
-                          cy={LIVER_CENTER.y}
-                          r={48 + p * 135}
-                          fill="none"
-                          stroke="#c690ff"
-                          strokeOpacity={(1 - p) * 0.3}
-                          strokeWidth={wW(2)}
-                        />
-                      );
-                    })}
-                  </g>
-
-                  {/* Trachea, Bronchi & Bilateral Lungs */}
-                  <path d={AIRWAY} fill="none" stroke="rgba(140, 200, 225, 0.14)" strokeWidth={24} strokeLinecap="round" />
-                  <g fill="none" stroke="rgba(140, 200, 225, 0.14)" strokeWidth={13} strokeLinecap="round">
-                    {BRONCHI.map((d, i) => (
-                      <path key={i} d={d} />
-                    ))}
-                  </g>
-                  <g onClick={organClick('right_lung')} style={{ cursor: 'pointer' }}>
-                    <path
-                      d={LUNG_RIGHT_PERSON}
-                      fill={selectedOrganId === 'right_lung' ? 'rgba(85, 225, 235, 0.28)' : 'rgba(70, 200, 210, 0.14)'}
-                      stroke={organStroke('right_lung', 'rgba(110, 220, 230, 0.36)', '#67e8f9')}
-                      strokeWidth={organWidth('right_lung')}
-                    />
-                    <path d={LUNG_FISSURE_R_1} fill="none" stroke="rgba(110, 220, 230, 0.2)" strokeWidth={wW(1.2)} />
-                    <path d={LUNG_FISSURE_R_2} fill="none" stroke="rgba(110, 220, 230, 0.16)" strokeWidth={wW(1.1)} />
-                  </g>
-                  <g onClick={organClick('left_lung')} style={{ cursor: 'pointer' }}>
-                    <path
-                      d={LUNG_LEFT_PERSON}
-                      fill={selectedOrganId === 'left_lung' ? 'rgba(85, 225, 235, 0.28)' : 'rgba(70, 200, 210, 0.14)'}
-                      stroke={organStroke('left_lung', 'rgba(110, 220, 230, 0.36)', '#67e8f9')}
-                      strokeWidth={organWidth('left_lung')}
-                    />
-                    <path d={LUNG_FISSURE_L} fill="none" stroke="rgba(110, 220, 230, 0.2)" strokeWidth={wW(1.2)} />
-                  </g>
-
-                  {/* Beating 4-Chamber Heart + Surface Coronary Artery Tree */}
-                  <g
-                    onClick={organClick('heart')}
-                    style={{ cursor: 'pointer' }}
-                    transform={`translate(${HEART_CENTER.x} ${HEART_CENTER.y}) scale(${heartPulse.toFixed(4)}) translate(${-HEART_CENTER.x} ${-HEART_CENTER.y})`}
-                  >
-                    <path
-                      d={HEART_PATH}
-                      fill={selectedOrganId === 'heart' ? 'rgba(255, 85, 118, 0.38)' : 'rgba(230, 70, 100, 0.24)'}
-                      stroke={organStroke('heart', 'rgba(255, 110, 140, 0.52)', '#ff8fa8')}
-                      strokeWidth={organWidth('heart', 1.9)}
-                    />
-                    <path
-                      d="M 546 1221 C 536 1299 552 1404 604 1473 M 412 1336 C 456 1328 514 1325 545 1337 C 587 1322 635 1302 687 1295"
-                      fill="none"
-                      stroke="rgba(255, 180, 195, 0.38)"
-                      strokeWidth={wW(1.5)}
-                    />
-                    <g fill="none" stroke="rgba(251, 191, 36, 0.62)" strokeWidth={wW(2.2)} strokeLinecap="round">
-                      {CORONARY_TREE_PATHS.map((d, i) => (
-                        <path key={`cor${i}`} d={d} />
-                      ))}
-                    </g>
-                  </g>
-
-                  {/* Thyroid Gland */}
-                  <g onClick={organClick('thyroid')} style={{ cursor: 'pointer' }}>
-                    <path
-                      d={THYROID_PATH}
-                      fill={selectedOrganId === 'thyroid' ? 'rgba(244, 114, 182, 0.38)' : 'rgba(236, 72, 153, 0.2)'}
-                      stroke={organStroke('thyroid', 'rgba(244, 114, 182, 0.48)', '#f9a8d4')}
-                      strokeWidth={organWidth('thyroid', 1.4)}
-                    />
-                  </g>
-
-                  {/* Brain + Cerebellum + Circle of Willis */}
-                  <g onClick={organClick('brain')} style={{ cursor: 'pointer' }}>
-                    <path
-                      d={BRAIN_PATH}
-                      fill={selectedOrganId === 'brain' ? 'rgba(165, 140, 245, 0.28)' : 'rgba(140, 120, 210, 0.13)'}
-                      stroke={organStroke('brain', 'rgba(170, 150, 240, 0.3)', '#cbb8ff')}
-                      strokeWidth={organWidth('brain')}
-                    />
-                    <g fill="none" stroke="rgba(170, 150, 240, 0.18)" strokeWidth={wW(1.2)} strokeLinecap="round">
-                      <path d="M 540 98 C 534 200 546 400 540 494" />
-                      {BRAIN_GYRI_LEFT.map((d, i) => (
-                        <path key={`bl${i}`} d={d} />
-                      ))}
-                      <g transform={MIRROR}>
-                        {BRAIN_GYRI_LEFT.map((d, i) => (
-                          <path key={`br${i}`} d={d} />
-                        ))}
-                      </g>
-                    </g>
-                    {/* Circle of Willis accent */}
-                    <path
-                      d={WILLIS_RING_PATH}
-                      fill="none"
-                      stroke="rgba(255, 130, 165, 0.48)"
-                      strokeWidth={wW(2)}
-                      strokeLinejoin="round"
-                    />
-                  </g>
-                  <g onClick={organClick('cerebellum')} style={{ cursor: 'pointer' }}>
-                    <path
-                      d={CEREBELLUM_PATH}
-                      fill={selectedOrganId === 'cerebellum' ? 'rgba(192, 132, 252, 0.35)' : 'rgba(147, 112, 219, 0.18)'}
-                      stroke={organStroke('cerebellum', 'rgba(192, 132, 252, 0.38)', '#d8b4fe')}
-                      strokeWidth={organWidth('cerebellum', 1.3)}
-                    />
-                  </g>
-
-                  {/* Left & Right Eyes */}
-                  {[
-                    { id: 'right_eye', pos: RIGHT_EYE_POS },
-                    { id: 'left_eye', pos: LEFT_EYE_POS },
-                  ].map((eye) => (
-                    <g key={eye.id} onClick={organClick(eye.id)} style={{ cursor: 'pointer' }}>
-                      <circle
-                        cx={eye.pos.x}
-                        cy={eye.pos.y}
-                        r={24}
-                        fill={selectedOrganId === eye.id ? 'rgba(56, 189, 248, 0.42)' : 'rgba(56, 189, 248, 0.16)'}
-                        stroke={organStroke(eye.id, 'rgba(125, 211, 252, 0.5)', '#7dd3fc')}
-                        strokeWidth={organWidth(eye.id, 1.5)}
-                      />
-                      <circle cx={eye.pos.x} cy={eye.pos.y} r={9} fill="rgba(186, 230, 253, 0.55)" />
-                    </g>
-                  ))}
-
-                  {/* Oral / Sublingual Mucosa */}
-                  <g onClick={organClick('sublingual')} style={{ cursor: 'pointer' }}>
-                    <path
-                      d={SUBLINGUAL_PATH}
-                      fill={selectedOrganId === 'sublingual' ? 'rgba(251, 113, 133, 0.38)' : 'rgba(244, 63, 94, 0.16)'}
-                      stroke={organStroke('sublingual', 'rgba(251, 113, 133, 0.45)', '#fda4af')}
-                      strokeWidth={organWidth('sublingual', 1.4)}
-                    />
-                  </g>
-                </>
-              )}
-
-              {(layers.arteries || layers.veins) && (
-                <g strokeWidth={wW(1.05)}>{capillaries}</g>
-              )}
-              {vessels}
-
-              {/* Visible blood-cell particles */}
-              <g clipPath="url(#vtHeadNeckClip)">
-                {motes.map((m, i) => (
-                  <circle
+              {/* Small Intestine */}
+              <g onClick={organClick('intestine')} style={{ cursor: 'pointer' }}>
+                <path
+                  d={GUT_PATH}
+                  fill={selectedOrganId === 'intestine' ? 'rgba(130, 195, 110, 0.32)' : 'rgba(120, 155, 92, 0.17)'}
+                  stroke={organStroke('intestine', 'rgba(150, 195, 115, 0.36)', '#a3e635')}
+                  strokeWidth={organWidth('intestine')}
+                />
+                {[0, 1, 2, 3].map((i) => (
+                  <path
                     key={i}
-                    cx={m.x.toFixed(1)}
-                    cy={m.y.toFixed(1)}
-                    r={wW(6.8 * m.r * ink)}
-                    fill={
-                      m.tone === 'portal'
-                        ? 'url(#vtMotePortal)'
-                        : m.tone === 'art'
-                          ? 'url(#vtMoteArt)'
-                          : 'url(#vtMoteVein)'
-                    }
-                    opacity={m.o}
+                    d={`M ${414 + i * 8} ${2074 + i * 39} C 470 ${2048 + i * 39}, 596 ${2100 + i * 39}, ${644 - i * 10} ${2068 + i * 39}`}
+                    fill="none"
+                    stroke="rgba(170, 215, 130, 0.22)"
+                    strokeWidth={wW(1.8)}
                   />
                 ))}
               </g>
 
-              {/* Ambient tissue plasma motes */}
-              <g>
-                {!compact && AMBIENT_MOTES.map((m, i) => {
-                  const p = (((clockSec * m.speed) / 320 + m.phase / (Math.PI * 2)) % 1 + 1) % 1;
-                  const x = m.x + Math.sin(clockSec * 1.1 + m.phase) * 10;
-                  const y = m.y + 160 - p * 320;
-                  if (!onScreen(x, y)) return null;
-                  const o = Math.sin(Math.PI * p) * (m.rbc ? 0.24 : 0.18);
+              {/* Kidneys + Adrenal Glands */}
+              {KIDNEYS.map((k, i) => (
+                <g
+                  key={k.organId}
+                  onClick={organClick(k.organId)}
+                  style={{ cursor: 'pointer' }}
+                  transform={`translate(${k.x} ${k.y}) rotate(${k.rot})${i === 1 ? ' scale(-1 1)' : ''}`}
+                >
+                  <path
+                    d={KIDNEY_PATH}
+                    fill={selectedOrganId === k.organId ? 'rgba(244, 148, 108, 0.36)' : 'rgba(215, 120, 90, 0.18)'}
+                    stroke={organStroke(k.organId, 'rgba(240, 155, 125, 0.42)', '#ffab85')}
+                    strokeWidth={organWidth(k.organId)}
+                  />
+                </g>
+              ))}
+              <g onClick={organClick('adrenal')} style={{ cursor: 'pointer' }}>
+                <path
+                  d={ADRENAL_RIGHT_PATH}
+                  fill={selectedOrganId === 'adrenal' ? 'rgba(251, 191, 36, 0.4)' : 'rgba(245, 158, 11, 0.22)'}
+                  stroke={organStroke('adrenal', 'rgba(251, 191, 36, 0.45)', '#fcd34d')}
+                  strokeWidth={organWidth('adrenal', 1.3)}
+                />
+                <path
+                  d={ADRENAL_LEFT_PATH}
+                  fill={selectedOrganId === 'adrenal' ? 'rgba(251, 191, 36, 0.4)' : 'rgba(245, 158, 11, 0.22)'}
+                  stroke={organStroke('adrenal', 'rgba(251, 191, 36, 0.45)', '#fcd34d')}
+                  strokeWidth={organWidth('adrenal', 1.3)}
+                />
+              </g>
+
+              {/* Pancreas (retroperitoneal) */}
+              <g onClick={organClick('pancreas')} style={{ cursor: 'pointer' }}>
+                <path
+                  d={PANCREAS_PATH}
+                  fill={selectedOrganId === 'pancreas' ? 'rgba(253, 224, 71, 0.34)' : 'rgba(234, 179, 8, 0.17)'}
+                  stroke={organStroke('pancreas', 'rgba(250, 204, 21, 0.42)', '#fef08a')}
+                  strokeWidth={organWidth('pancreas')}
+                />
+              </g>
+
+              {/* Spleen (anatomical left upper quadrant / viewer right) */}
+              <g onClick={organClick('spleen')} style={{ cursor: 'pointer' }}>
+                <path
+                  d={SPLEEN_PATH}
+                  fill={selectedOrganId === 'spleen' ? 'rgba(217, 70, 239, 0.34)' : 'rgba(180, 75, 145, 0.22)'}
+                  stroke={organStroke('spleen', 'rgba(232, 121, 249, 0.45)', '#f0abfc')}
+                  strokeWidth={organWidth('spleen')}
+                />
+              </g>
+
+              {/* Stomach (anatomical left / viewer right) */}
+              <g onClick={organClick('stomach')} style={{ cursor: 'pointer' }}>
+                <path
+                  d={STOMACH_PATH}
+                  fill={selectedOrganId === 'stomach' ? 'rgba(251, 146, 60, 0.34)' : 'rgba(235, 155, 102, 0.17)'}
+                  stroke={organStroke('stomach', 'rgba(251, 176, 124, 0.4)', '#fdba74')}
+                  strokeWidth={organWidth('stomach')}
+                />
+              </g>
+
+              {/* Gallbladder */}
+              <g onClick={organClick('gallbladder')} style={{ cursor: 'pointer' }}>
+                <path
+                  d={GALLBLADDER_PATH}
+                  fill={selectedOrganId === 'gallbladder' ? 'rgba(52, 211, 153, 0.42)' : 'rgba(16, 185, 129, 0.24)'}
+                  stroke={organStroke('gallbladder', 'rgba(52, 211, 153, 0.5)', '#6ee7b7')}
+                  strokeWidth={organWidth('gallbladder', 1.4)}
+                />
+              </g>
+
+              {/* Liver + CYP450 Scanner Pulse */}
+              <g onClick={organClick('liver')} style={{ cursor: 'pointer' }}>
+                <path
+                  d={LIVER_PATH}
+                  fill={selectedOrganId === 'liver' ? 'rgba(180, 125, 255, 0.34)' : 'rgba(150, 100, 220, 0.19)'}
+                  stroke={organStroke('liver', 'rgba(180, 130, 240, 0.44)', '#d8b4fe')}
+                  strokeWidth={organWidth('liver')}
+                />
+                {[0, 0.5].map((off, i) => {
+                  const p = (((clockSec * 0.45 + off) % 1) + 1) % 1;
                   return (
                     <circle
                       key={i}
-                      cx={x.toFixed(1)}
-                      cy={y.toFixed(1)}
-                      r={m.r}
-                      fill={m.rbc ? '#ff5c7e' : '#b8d4ff'}
-                      opacity={o}
+                      cx={LIVER_CENTER.x}
+                      cy={LIVER_CENTER.y}
+                      r={48 + p * 135}
+                      fill="none"
+                      stroke="#c690ff"
+                      strokeOpacity={(1 - p) * 0.3}
+                      strokeWidth={wW(2)}
                     />
                   );
                 })}
               </g>
 
-              {/* Systemic Scatter Branches */}
-              {showScatter && isNav && (
-                <g clipPath="url(#vtHeadNeckClip)">
-                  {scatterSampled.map((br) =>
-                    tau >= br.splitTau ? (
-                      <path
-                        key={br.id}
-                        d={br.d}
-                        fill="none"
-                        stroke={br.color}
-                        strokeOpacity={0.34 * clamp((tau - br.splitTau) / 0.8, 0, 1)}
-                        strokeWidth={wW(4 * ink)}
-                        strokeDasharray={`${wW(9 * ink)} ${wW(11 * ink)}`}
-                        strokeLinecap="round"
-                      />
-                    ) : null,
-                  )}
-                  {scatterMotes.map((sm, idx) => (
-                    <circle
-                      key={idx}
-                      cx={sm.x.toFixed(1)}
-                      cy={sm.y.toFixed(1)}
-                      r={wW(9 * ink)}
-                      fill="url(#vtMoteGold)"
-                      opacity={sm.o}
-                    />
-                  ))}
-                </g>
-              )}
-
-              {/* Active Highlighted Route (Gaode Neon Navigation Path) */}
-              <g clipPath="url(#vtHeadNeckClip)" fill="none" strokeLinecap="round" strokeLinejoin="round">
-                {!compact && paths.segments
-                  .filter((r) => r.u1 > navU)
-                  .map((r, i) => {
-                    const segD = navU <= r.u0 ? r.d : routeGeom.pathSlice(navU, r.u1);
-                    const col = showTrafficColors ? TRAFFIC_COLOR[r.kind] : '#38bdf8';
-                    return (
-                      <g key={`gl${i}`}>
-                        <path d={segD} stroke={col} strokeOpacity={0.11} strokeWidth={routeW * 3.8} />
-                        <path d={segD} stroke={col} strokeOpacity={0.2} strokeWidth={routeW * 2.0} />
-                      </g>
-                    );
-                  })}
-
-                <path
-                  d={paths.main}
-                  stroke="#09130f"
-                  strokeOpacity={0.9}
-                  strokeWidth={casingW}
-                />
-
-                {paths.segments
-                  .map((r, i) => (
-                    <path
-                      key={`tr${i}`}
-                      d={r.d}
-                      stroke={showTrafficColors ? TRAFFIC_COLOR[r.kind] : '#38bdf8'}
-                      strokeWidth={routeW}
-                      strokeLinecap={i === 0 ? 'round' : 'butt'}
-                    />
-                  ))}
-
-                <path
-                  d={paths.main}
-                  stroke="#f4fff6"
-                  strokeOpacity={0.5}
-                  strokeWidth={routeW * 0.42}
-                  strokeDasharray="65 535"
-                  strokeDashoffset={routeFlowOffset}
-                />
-
-                {walkU < 0.999 && (
-                  <path
-                    d={paths.walk}
-                    stroke={TRAFFIC_COLOR.walk}
-                    strokeWidth={wW(8 * ink)}
-                    strokeDasharray={`0 ${wW(15)}`}
-                    strokeLinecap="round"
-                  />
-                )}
-
-                {isNav && navU > 0.001 && (
-                  <path
-                    d={routeGeom.pathSlice(0, Math.min(walkU, navU))}
-                    stroke="#7b8599"
-                    strokeWidth={routeW * 1.05}
-                  />
-                )}
-                {isNav && navU > walkU && (
-                  <path
-                    d={routeGeom.pathSlice(walkU, navU)}
-                    stroke="#7b8599"
-                    strokeWidth={wW(8 * ink)}
-                    strokeDasharray={`0 ${wW(15)}`}
-                  />
-                )}
-
-                {crossing && (
-                  <g strokeLinecap="butt">
-                    <path d={paths.crossing} stroke="#0e1927" strokeWidth={routeW * 1.5} />
-                    {navU > crossing.fromU && (
-                      <path d={routeGeom.pathSlice(crossing.fromU, Math.min(navU, crossing.toU))}
-                        stroke="#7b8599" strokeWidth={routeW} />
-                    )}
-                    {trip.geometry.trafficRanges.map((range, i) => {
-                      const start = Math.max(range.u0, crossing.fromU, navU);
-                      const end = Math.min(range.u1, crossing.toU);
-                      if (start >= end) return null;
-                      return <path key={i} d={routeGeom.pathSlice(start, end)}
-                        stroke={showTrafficColors ? TRAFFIC_COLOR[range.kind] : '#38bdf8'} strokeWidth={routeW} />;
-                    })}
-                  </g>
-                )}
-              </g>
-
-              {/* Route directional chevrons */}
-              <g clipPath="url(#vtHeadNeckClip)">
-                {routePx >= 4 && chevrons.map((c, i) => (
-                  <path
-                    key={i}
-                    transform={`translate(${c.x.toFixed(1)} ${c.y.toFixed(1)}) rotate(${c.a.toFixed(1)}) scale(${(routeW / 15).toFixed(4)})`}
-                    d="M -5 3.5 L 0 -2.5 L 5 3.5"
-                    fill="none"
-                    stroke="#ffffff"
-                    strokeOpacity={0.9 * c.o}
-                    strokeWidth={2.5}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
+              {/* Trachea, Bronchi & Bilateral Lungs */}
+              <path d={AIRWAY} fill="none" stroke="rgba(140, 200, 225, 0.14)" strokeWidth={24} strokeLinecap="round" />
+              <g fill="none" stroke="rgba(140, 200, 225, 0.14)" strokeWidth={13} strokeLinecap="round">
+                {BRONCHI.map((d, i) => (
+                  <path key={i} d={d} />
                 ))}
               </g>
+              <g onClick={organClick('right_lung')} style={{ cursor: 'pointer' }}>
+                <path
+                  d={LUNG_RIGHT_PERSON}
+                  fill={selectedOrganId === 'right_lung' ? 'rgba(85, 225, 235, 0.28)' : 'rgba(70, 200, 210, 0.14)'}
+                  stroke={organStroke('right_lung', 'rgba(110, 220, 230, 0.36)', '#67e8f9')}
+                  strokeWidth={organWidth('right_lung')}
+                />
+                <path d={LUNG_FISSURE_R_1} fill="none" stroke="rgba(110, 220, 230, 0.2)" strokeWidth={wW(1.2)} />
+                <path d={LUNG_FISSURE_R_2} fill="none" stroke="rgba(110, 220, 230, 0.16)" strokeWidth={wW(1.1)} />
+              </g>
+              <g onClick={organClick('left_lung')} style={{ cursor: 'pointer' }}>
+                <path
+                  d={LUNG_LEFT_PERSON}
+                  fill={selectedOrganId === 'left_lung' ? 'rgba(85, 225, 235, 0.28)' : 'rgba(70, 200, 210, 0.14)'}
+                  stroke={organStroke('left_lung', 'rgba(110, 220, 230, 0.36)', '#67e8f9')}
+                  strokeWidth={organWidth('left_lung')}
+                />
+                <path d={LUNG_FISSURE_L} fill="none" stroke="rgba(110, 220, 230, 0.2)" strokeWidth={wW(1.2)} />
+              </g>
 
-              {/* Arrival pulse */}
-              {phase === 'arrived' && (
-                <g transform={`translate(${endPt.x} ${endPt.y})`}>
-                  {[0, 0.5].map((off, idx) => {
-                    const p = (((clockSec * 0.7 + off) % 1) + 1) % 1;
-                    return (
-                      <circle
-                        key={idx}
-                        r={24 + p * 180}
-                        fill="none"
-                        stroke="#7fe8ff"
-                        strokeOpacity={(1 - p) * 0.75}
-                        strokeWidth={wW(3)}
-                      />
-                    );
-                  })}
+              {/* Beating 4-Chamber Heart + Surface Coronary Artery Tree */}
+              <g
+                onClick={organClick('heart')}
+                style={{ cursor: 'pointer' }}
+                transform={`translate(${HEART_CENTER.x} ${HEART_CENTER.y}) scale(${heartPulse.toFixed(4)}) translate(${-HEART_CENTER.x} ${-HEART_CENTER.y})`}
+              >
+                <path
+                  d={HEART_PATH}
+                  fill={selectedOrganId === 'heart' ? 'rgba(255, 85, 118, 0.38)' : 'rgba(230, 70, 100, 0.24)'}
+                  stroke={organStroke('heart', 'rgba(255, 110, 140, 0.52)', '#ff8fa8')}
+                  strokeWidth={organWidth('heart', 1.9)}
+                />
+                <path
+                  d="M 546 1221 C 536 1299 552 1404 604 1473 M 412 1336 C 456 1328 514 1325 545 1337 C 587 1322 635 1302 687 1295"
+                  fill="none"
+                  stroke="rgba(255, 180, 195, 0.38)"
+                  strokeWidth={wW(1.5)}
+                />
+                <g fill="none" stroke="rgba(251, 191, 36, 0.62)" strokeWidth={wW(2.2)} strokeLinecap="round">
+                  {CORONARY_TREE_PATHS.map((d, i) => (
+                    <path key={`cor${i}`} d={d} />
+                  ))}
                 </g>
+              </g>
+
+              {/* Thyroid Gland */}
+              <g onClick={organClick('thyroid')} style={{ cursor: 'pointer' }}>
+                <path
+                  d={THYROID_PATH}
+                  fill={selectedOrganId === 'thyroid' ? 'rgba(244, 114, 182, 0.38)' : 'rgba(236, 72, 153, 0.2)'}
+                  stroke={organStroke('thyroid', 'rgba(244, 114, 182, 0.48)', '#f9a8d4')}
+                  strokeWidth={organWidth('thyroid', 1.4)}
+                />
+              </g>
+
+              {/* Brain + Cerebellum + Circle of Willis */}
+              <g onClick={organClick('brain')} style={{ cursor: 'pointer' }}>
+                <path
+                  d={BRAIN_PATH}
+                  fill={selectedOrganId === 'brain' ? 'rgba(165, 140, 245, 0.28)' : 'rgba(140, 120, 210, 0.13)'}
+                  stroke={organStroke('brain', 'rgba(170, 150, 240, 0.3)', '#cbb8ff')}
+                  strokeWidth={organWidth('brain')}
+                />
+                <g fill="none" stroke="rgba(170, 150, 240, 0.18)" strokeWidth={wW(1.2)} strokeLinecap="round">
+                  <path d="M 540 98 C 534 200 546 400 540 494" />
+                  {BRAIN_GYRI_LEFT.map((d, i) => (
+                    <path key={`bl${i}`} d={d} />
+                  ))}
+                  <g transform={MIRROR}>
+                    {BRAIN_GYRI_LEFT.map((d, i) => (
+                      <path key={`br${i}`} d={d} />
+                    ))}
+                  </g>
+                </g>
+                {/* Circle of Willis accent */}
+                <path
+                  d={WILLIS_RING_PATH}
+                  fill="none"
+                  stroke="rgba(255, 130, 165, 0.48)"
+                  strokeWidth={wW(2)}
+                  strokeLinejoin="round"
+                />
+              </g>
+              <g onClick={organClick('cerebellum')} style={{ cursor: 'pointer' }}>
+                <path
+                  d={CEREBELLUM_PATH}
+                  fill={selectedOrganId === 'cerebellum' ? 'rgba(192, 132, 252, 0.35)' : 'rgba(147, 112, 219, 0.18)'}
+                  stroke={organStroke('cerebellum', 'rgba(192, 132, 252, 0.38)', '#d8b4fe')}
+                  strokeWidth={organWidth('cerebellum', 1.3)}
+                />
+              </g>
+
+              {/* Left & Right Eyes */}
+              {[
+                { id: 'right_eye', pos: RIGHT_EYE_POS },
+                { id: 'left_eye', pos: LEFT_EYE_POS },
+              ].map((eye) => (
+                <g key={eye.id} onClick={organClick(eye.id)} style={{ cursor: 'pointer' }}>
+                  <circle
+                    cx={eye.pos.x}
+                    cy={eye.pos.y}
+                    r={24}
+                    fill={selectedOrganId === eye.id ? 'rgba(56, 189, 248, 0.42)' : 'rgba(56, 189, 248, 0.16)'}
+                    stroke={organStroke(eye.id, 'rgba(125, 211, 252, 0.5)', '#7dd3fc')}
+                    strokeWidth={organWidth(eye.id, 1.5)}
+                  />
+                  <circle cx={eye.pos.x} cy={eye.pos.y} r={9} fill="rgba(186, 230, 253, 0.55)" />
+                </g>
+              ))}
+
+              {/* Oral / Sublingual Mucosa */}
+              <g onClick={organClick('sublingual')} style={{ cursor: 'pointer' }}>
+                <path
+                  d={SUBLINGUAL_PATH}
+                  fill={selectedOrganId === 'sublingual' ? 'rgba(251, 113, 133, 0.38)' : 'rgba(244, 63, 94, 0.16)'}
+                  stroke={organStroke('sublingual', 'rgba(251, 113, 133, 0.45)', '#fda4af')}
+                  strokeWidth={organWidth('sublingual', 1.4)}
+                />
+              </g>
+            </>
+          )}
+
+          {(layers.arteries || layers.veins) && (
+            <g strokeWidth={wW(1.05)}>{capillaries}</g>
+          )}
+          <g clipPath="url(#vtHeadNeckClip)" fill="none" strokeLinecap="round" strokeLinejoin="round"
+            fontSize={vesselUnit * vesselScale}>
+            {vessels}
+          </g>
+
+          {/* Visible blood-cell particles */}
+          <g clipPath="url(#vtHeadNeckClip)">
+            {motes.map((m, i) => (
+              <circle
+                key={i}
+                cx={m.x.toFixed(1)}
+                cy={m.y.toFixed(1)}
+                r={wW(6.8 * m.r * ink)}
+                fill={
+                  m.tone === 'portal'
+                    ? 'url(#vtMotePortal)'
+                    : m.tone === 'art'
+                      ? 'url(#vtMoteArt)'
+                      : 'url(#vtMoteVein)'
+                }
+                opacity={m.o}
+              />
+            ))}
+          </g>
+
+          {/* Ambient tissue plasma motes */}
+          <g>
+            {!compact && AMBIENT_MOTES.map((m, i) => {
+              const p = (((clockSec * m.speed) / 320 + m.phase / (Math.PI * 2)) % 1 + 1) % 1;
+              const x = m.x + Math.sin(clockSec * 1.1 + m.phase) * 10;
+              const y = m.y + 160 - p * 320;
+              if (!onScreen(x, y)) return null;
+              const o = Math.sin(Math.PI * p) * (m.rbc ? 0.24 : 0.18);
+              return (
+                <circle
+                  key={i}
+                  cx={x.toFixed(1)}
+                  cy={y.toFixed(1)}
+                  r={m.r}
+                  fill={m.rbc ? '#ff5c7e' : '#b8d4ff'}
+                  opacity={o}
+                />
+              );
+            })}
+          </g>
+
+          {/* Systemic Scatter Branches */}
+          {showScatter && isNav && (
+            <g clipPath="url(#vtHeadNeckClip)">
+              {scatterSampled.map((br) =>
+                tau >= br.splitTau ? (
+                  <path
+                    key={br.id}
+                    d={br.d}
+                    fill="none"
+                    stroke={br.color}
+                    strokeOpacity={0.34 * clamp((tau - br.splitTau) / 0.8, 0, 1)}
+                    strokeWidth={wW(4 * ink)}
+                    strokeDasharray={`${wW(9 * ink)} ${wW(11 * ink)}`}
+                    strokeLinecap="round"
+                  />
+                ) : null,
               )}
+              {scatterMotes.map((sm, idx) => (
+                <circle
+                  key={idx}
+                  cx={sm.x.toFixed(1)}
+                  cy={sm.y.toFixed(1)}
+                  r={wW(9 * ink)}
+                  fill="url(#vtMoteGold)"
+                  opacity={sm.o}
+                />
+              ))}
             </g>
-          </svg>
-        </div>
-      </div>
+          )}
+
+          {/* Active Highlighted Route (Gaode Neon Navigation Path) */}
+          <g clipPath="url(#vtHeadNeckClip)" fill="none" strokeLinecap="round" strokeLinejoin="round">
+            {/* Slide a single long dash along the cached geometry instead of rebuilding
+                and parsing the route on each frame. The pulmonary overpass stays on top. */}
+            {!compact && paths.segments.map((r, i) => {
+              if (r.u1 <= navU) return null;
+              const active = navU > r.u0;
+              return (
+                <g key={`gl${i}`} stroke={showTrafficColors ? TRAFFIC_COLOR[r.kind] : '#38bdf8'}
+                  strokeDasharray={active ? maxRouteArc * 2 : undefined}
+                  strokeDashoffset={active ? r.startArc - carArc : undefined}>
+                  <path d={r.d} strokeOpacity={0.11} strokeWidth={routeW * 3.8} />
+                  <path d={r.d} strokeOpacity={0.2} strokeWidth={routeW * 2.0} />
+                </g>
+              );
+            })}
+
+            <path
+              d={paths.main}
+              stroke="#09130f"
+              strokeOpacity={0.9}
+              strokeWidth={casingW}
+            />
+
+            {paths.segments
+              .map((r, i) => (
+                <path
+                  key={`tr${i}`}
+                  d={r.d}
+                  stroke={showTrafficColors ? TRAFFIC_COLOR[r.kind] : '#38bdf8'}
+                  strokeWidth={routeW}
+                  strokeLinecap={i === 0 ? 'round' : 'butt'}
+                />
+              ))}
+
+            <path
+              d={paths.main}
+              stroke="#f4fff6"
+              strokeOpacity={0.5}
+              strokeWidth={routeW * 0.42}
+              strokeDasharray="65 535"
+              strokeDashoffset={routeFlowOffset}
+            />
+
+            {walkU < 0.999 && (
+              <path
+                d={paths.walk}
+                stroke={TRAFFIC_COLOR.walk}
+                strokeWidth={wW(8 * ink)}
+                strokeDasharray={`0 ${wW(15)}`}
+                strokeLinecap="round"
+              />
+            )}
+
+            {isNav && navU > 0.001 && (
+              <path
+                d={paths.main}
+                strokeDasharray={navU < Math.min(walkU, 1) ? `${carArc} ${maxRouteArc * 2}` : undefined}
+                stroke="#7b8599"
+                strokeWidth={routeW * 1.05}
+              />
+            )}
+            {isNav && navU > walkU && (
+              <path
+                d={routeGeom.pathSlice(walkU, navU)}
+                stroke="#7b8599"
+                strokeWidth={wW(8 * ink)}
+                strokeDasharray={`0 ${wW(15)}`}
+              />
+            )}
+
+            {crossing && (
+              <g strokeLinecap="butt">
+                <path d={paths.crossing} stroke="#0e1927" strokeWidth={routeW * 1.5} />
+                {navU > crossing.fromU && (
+                  <path d={navU >= crossing.toU ? paths.crossing : routeGeom.pathSlice(crossing.fromU, navU)}
+                    stroke="#7b8599" strokeWidth={routeW} />
+                )}
+                {paths.crossingParts.map(({ start, end, kind, d }, i) => {
+                  if (navU >= end) return null;
+                  return <path key={i} d={navU <= start ? d : routeGeom.pathSlice(navU, end)}
+                    stroke={showTrafficColors ? TRAFFIC_COLOR[kind] : '#38bdf8'} strokeWidth={routeW} />;
+                })}
+              </g>
+            )}
+          </g>
+
+          {/* Route directional chevrons */}
+          <g clipPath="url(#vtHeadNeckClip)">
+            {chevrons.map((c, i) => (
+              <path
+                key={i}
+                transform={`translate(${c.x.toFixed(1)} ${c.y.toFixed(1)}) rotate(${c.a.toFixed(1)}) scale(${(routeW / 15).toFixed(4)})`}
+                d="M -5 3.5 L 0 -2.5 L 5 3.5"
+                fill="none"
+                stroke="#ffffff"
+                strokeOpacity={0.9 * c.o}
+                strokeWidth={2.5}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            ))}
+          </g>
+
+          {/* Arrival pulse */}
+          {phase === 'arrived' && (
+            <g transform={`translate(${endPt.x} ${endPt.y})`}>
+              {[0, 0.5].map((off, idx) => {
+                const p = (((clockSec * 0.7 + off) % 1) + 1) % 1;
+                return (
+                  <circle
+                    key={idx}
+                    r={24 + p * 180}
+                    fill="none"
+                    stroke="#7fe8ff"
+                    strokeOpacity={(1 - p) * 0.75}
+                    strokeWidth={wW(3)}
+                  />
+                );
+              })}
+            </g>
+          )}
+        </g>
+      </svg>
 
       {/* Heartbeat ambient light */}
-      {!compact && heartProj.visible && (
+      {!compact && inView(heartProj, 360) && (
         <div
           style={{
             position: 'absolute',
@@ -1185,15 +1174,15 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
           !isNav &&
           cam.scale < 0.44 &&
           organs.map((org) => {
-            const q = project(cam, org.x, org.y);
-            if (!q.visible || q.y < 16 || q.y > viewport.h - 16 || q.x < 18 || q.x > viewport.w - 18) return null;
+            const q = project(org.x, org.y);
+            if (q.y < 16 || q.y > viewport.h - 16 || q.x < 18 || q.x > viewport.w - 18) return null;
             const isSelected = selectedOrganId === org.id;
             if (overview) {
               const left = ['brain', 'right_lung', 'liver', 'intestine', 'right_hand', 'right_foot'];
               const right = ['thyroid', 'heart', 'stomach', 'bladder', 'left_hand', 'left_foot'];
               const side = left.includes(org.id) ? -1 : right.includes(org.id) ? 1 : 0;
               if (!side || (s < 0.085 && !['brain','right_lung','stomach','left_hand','right_foot'].includes(org.id))) return null;
-              const axis = project(cam, 540, org.y).x;
+              const axis = project(540, org.y).x;
               const x = axis + side * Math.min((viewport.w - (viewport.w >= 900 ? 484 : 0)) / 2 - 42, 910 * s + 61);
               const y = q.y + (org.id === 'left_hand' ? 16 : org.id === 'heart' ? -8 : 0);
               return (
@@ -1218,9 +1207,7 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
                 }}
                 style={{
                   position: 'absolute',
-                  left: q.x,
-                  top: q.y,
-                  transform: 'translate(-50%, -50%)',
+                  ...labelPosition(q),
                   pointerEvents: 'auto',
                   background: isSelected
                     ? 'rgba(47, 123, 255, 0.92)'
@@ -1260,8 +1247,8 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
             if (routeNodeSet.has(nd.id) && !pickMode) return null;
             // Filter minor junctions when moderately zoomed out
             if (cam.scale < 0.56 && (nd.popularity ?? 50) < 62 && !pickMode) return null;
-            const q = project(cam, nd.x, nd.y);
-            if (!q.visible || q.y < 76 || q.y > viewport.h - 76 || q.x < 16 || q.x > viewport.w - 16) return null;
+            const q = project(nd.x, nd.y);
+            if (q.y < 76 || q.y > viewport.h - 76 || q.x < 16 || q.x > viewport.w - 16) return null;
             const isSelected = selectedNodeId === nd.id;
             const label = mode === 'story' ? nd.storyNameZh : nd.nameZh;
             if (!placeLabel(q, label, false)) return null;
@@ -1275,9 +1262,7 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
                 }}
                 style={{
                   position: 'absolute',
-                  left: q.x,
-                  top: q.y,
-                  transform: 'translate(-50%, -50%)',
+                  ...labelPosition(q),
                   pointerEvents: 'auto',
                   background: isSelected
                     ? 'rgba(47, 123, 255, 0.94)'
@@ -1300,7 +1285,7 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
                   fontSize: 10.5,
                   fontWeight: 600,
                   whiteSpace: 'nowrap',
-                  boxShadow: '0 3px 10px rgba(0,0,0,0.4)',
+                  boxShadow: isNav ? 'none' : '0 3px 10px rgba(0,0,0,0.4)',
                 }}
               >
                 <span
@@ -1336,9 +1321,7 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
               }}
               style={{
                 position: 'absolute',
-                left: q.x,
-                top: q.y,
-                transform: 'translate(-50%, -50%)',
+                ...labelPosition(q),
                 pointerEvents: 'auto',
                 background: isSelected ? 'rgba(47, 123, 255, 0.92)' : 'rgba(15, 22, 38, 0.88)',
                 border: isSelected
@@ -1355,7 +1338,7 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
                 fontSize: 11.5,
                 fontWeight: 700,
                 whiteSpace: 'nowrap',
-                boxShadow: '0 4px 14px rgba(0,0,0,0.45)',
+                boxShadow: isNav ? 'none' : '0 4px 14px rgba(0,0,0,0.45)',
               }}
             >
               <span
@@ -1378,8 +1361,8 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
           scatterSampled.slice(0, 2).map((br) => {
             if (tau < br.splitTau + 0.4 || cam.scale < 0.32) return null;
             const tip = br.pts[br.pts.length - 1];
-            const q = project(cam, tip[0], tip[1]);
-            if (!q.visible || q.y < 80 || q.y > viewport.h - 140) return null;
+            const q = project(tip[0], tip[1]);
+            if (q.y < 80 || q.y > viewport.h - 140) return null;
             const label = mode === 'story' ? br.labelStory : br.labelAnatomy;
             if (!placeLabel(q, '↗ ' + label, false)) return null;
             return (
@@ -1387,9 +1370,7 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
                 key={`lbl-${br.id}`}
                 style={{
                   position: 'absolute',
-                  left: q.x,
-                  top: q.y,
-                  transform: 'translate(-50%, -50%)',
+                  ...labelPosition(q),
                   background: 'rgba(18, 24, 38, 0.78)',
                   border: '1px dashed rgba(255, 200, 97, 0.45)',
                   borderRadius: 8,
@@ -1405,7 +1386,7 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
           })}
 
         {/* Start Pin */}
-        {!cleanPlayback && startProj.visible && (
+        {!cleanPlayback && inView(startProj, 54) && (
           <div
             data-interactive-pin="true"
             onClick={() => trip.stations[0] && onSelectStation(trip.stations[0])}
@@ -1423,7 +1404,7 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
         )}
 
         {/* End Pin */}
-        {!cleanPlayback && endProj.visible && (
+        {!cleanPlayback && inView(endProj, 54) && (
           <div
             data-interactive-pin="true"
             onClick={() =>
@@ -1448,7 +1429,7 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
         )}
 
         {/* Dispatching Radar & Approaching Driver */}
-        {phase === 'dispatching' && startProj.visible && (
+        {phase === 'dispatching' && inView(startProj, 54) && (
           <>
             <div
               style={{
@@ -1462,7 +1443,7 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
                 animation: 'pulseRing 1.4s ease-out infinite',
               }}
             />
-            {drvProj.visible && (
+            {inView(drvProj, 24) && (
               <div
                 style={{
                   position: 'absolute',
@@ -1491,7 +1472,7 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
         )}
 
         {/* Active Navigation Vehicle Marker */}
-        {isNav && carProj.visible && (
+        {isNav && inView(carProj, 40) && (
           <div
             style={{
               position: 'absolute',
