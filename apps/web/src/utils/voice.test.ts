@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { getCatalog, getPresetTrip, planPointToPointRoute } from '@vein-taxi/route-engine';
 import { createSimulationModel } from '@vein-taxi/simulation';
-import { nextSound, readSound, saveSound, voiceCues } from './voice';
+import { nextSound, readSound, saveSound, voice, voiceCues } from './voice';
 import { SPEED_OPTIONS } from './share';
 
 function cues(id: string, speed = 1, scatter = true) {
@@ -56,4 +56,30 @@ it('cycles, remembers preferences and handles denied storage', async () => {
   vi.stubGlobal('localStorage', undefined);
   await saveSound('mute');
   expect(await readSound()).toBe('voice');
+});
+
+it('preloads the departure audio once without playing and reuses it for the first ride', async () => {
+  const sources: string[] = [];
+  const play = vi.fn().mockResolvedValue(undefined);
+  class AudioStub {
+    paused = true;
+    currentTime = 0;
+    set src(value: string) { sources.push(value); }
+    getAttribute() { return sources.at(-1); }
+    load() {}
+    pause() {}
+    play = play;
+  }
+  vi.stubGlobal('window', { setTimeout });
+  vi.stubGlobal('Audio', AudioStub);
+  vi.stubGlobal('document', { hidden: false });
+  voice.preloadStart();
+  voice.preloadStart();
+  expect(sources).toEqual(['/voice/start.mp3']);
+  expect(play).not.toHaveBeenCalled();
+  voice.play('start', 'story');
+  await Promise.resolve();
+  expect(play).toHaveBeenCalledOnce();
+  expect(sources).toHaveLength(1);
+  voice.stop();
 });

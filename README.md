@@ -1,4 +1,4 @@
-# 血管打车 · VeinRouteX v1.2.0
+# 血管打车 · VeinRouteX v1.2.1
 
 [GitHub Pages](https://asa12138.github.io/apps/veinroutex/) · [Cloudflare](https://veinroutex.bfzede.workers.dev/) · [从脚趾到指尖](https://asa12138.github.io/apps/veinroutex/?p=toe-to-finger-v2) · [布洛芬去太阳穴](https://asa12138.github.io/apps/veinroutex/?p=ibu-temple-v1)
 
@@ -21,7 +21,7 @@
 
 点击喇叭可在「语音和音效」「仅音效」「静音」间循环，选择会保存在浏览器或支持缓存的小红书客户端。科普梗模式按实际路线播报，严谨解剖模式仅播报出发和到达。试试叫白蛋白专车后点「免密」，或在等车时催一下司机。
 
-[语音资源](apps/web/public/voice/)为第 006 期 v3 的 11 条干声剪辑和同音色补录的 6 条短句（豆包 Vivi 2.0，24 kHz 单声道 MP3）。网页按需加载，离线版随包提供。游戏运行时无需语音服务。
+[语音资源](apps/web/public/voice/)为第 006 期 v3 的 11 条干声剪辑和同音色补录的 6 条短句（豆包 Vivi 2.0，24 kHz 单声道 MP3）。网页提前加载发车短音频，其余语音按需加载。离线版随包提供。游戏运行时无需语音服务。
 
 ## 本地运行
 

@@ -89,10 +89,27 @@ class NavigatorVoice {
 
   private url(id: Clip) { return import.meta.env.BASE_URL + 'voice/' + id + '.mp3'; }
 
+  // Loading the small departure clip also lets the browser start its media
+  // service asynchronously before the first Web Audio cue. No autoplay.
+  preloadStart() {
+    if (this.audio || typeof Audio === 'undefined') return;
+    const audio = new Audio();
+    audio.preload = 'auto';
+    audio.src = this.url('start');
+    audio.load();
+    this.audio = audio;
+  }
+
+  private prepare(clip: Clip) {
+    const audio = this.audio ??= new Audio();
+    const src = this.url(clip);
+    if (audio.getAttribute('src') !== src || audio.error || audio.currentTime > 0) audio.src = src;
+    return audio;
+  }
+
   prime() {
     if (!this.enabled || typeof Audio === 'undefined') return;
-    const audio = this.audio ??= new Audio();
-    audio.src = this.url('start');
+    const audio = this.prepare('start');
     void audio.play().catch(() => {});
     audio.pause();
   }
@@ -112,9 +129,8 @@ class NavigatorVoice {
     if (mode === 'anatomy' && clip !== 'start' && clip !== 'arrive') return;
     if (clip !== 'arrive' && (this.speaking || performance.now() < this.quietUntil)) return;
     this.stop();
-    const audio = this.audio ??= new Audio();
+    const audio = this.prepare(clip);
     const generation = this.generation;
-    audio.src = this.url(clip);
     audio.onerror = () => { if (generation === this.generation) this.stop(); };
     this.onSpeaking?.(true);
     audio.onended = () => {

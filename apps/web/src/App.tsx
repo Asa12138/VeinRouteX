@@ -139,7 +139,9 @@ export const App: React.FC = () => {
   useEffect(() => {
     let disposed = false;
     void readSound().then(value => {
-      if (!disposed && !soundTouched.current) setSoundMode(value);
+      if (disposed || soundTouched.current) return;
+      setSoundMode(value);
+      if (value !== 'mute') voice.preloadStart();
     });
     const hide = () => { if (document.hidden) voice.stop(); };
     document.addEventListener('visibilitychange', hide);
@@ -338,8 +340,11 @@ export const App: React.FC = () => {
     sfx.driverAccepted();
   }, []);
 
-  // Use the display clock for navigation. Only decorative animation can run slower.
+  // Freeze only the completed ride behind its receipt. An in-progress trip
+  // still runs when the user opens the receipt to check it.
+  const coveredAtArrival = phase === 'arrived' && showArrivalModal;
   useEffect(() => {
+    if (coveredAtArrival) return;
     let rafId = 0;
     let lastTs = performance.now();
     let nextFrameAt = 0;
@@ -457,7 +462,7 @@ export const App: React.FC = () => {
       cancelAnimationFrame(rafId);
       document.removeEventListener('visibilitychange', syncVisibility);
     };
-  }, [cues, routeGeom, sim, startNavigation, trip]);
+  }, [coveredAtArrival, cues, routeGeom, sim, startNavigation, trip]);
 
   const jumpToStationTau = useCallback(
     (targetTau: number) => {

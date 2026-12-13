@@ -1,5 +1,6 @@
 """Check the offline build and write a reproducible Xiaohongshu ZIP."""
 import hashlib
+import json
 import re
 import shutil
 import subprocess
@@ -11,7 +12,8 @@ source = Path(__file__).resolve().parent
 root = source.parents[2]
 dist = root / "dist"
 stage = dist / "minitool"
-archive = dist / "VeinRouteX-Xiaohongshu.zip"
+version = json.loads((root / "package.json").read_text("utf-8"))["version"]
+archive = dist / f"VeinRouteX-Xiaohongshu-{version}.zip"
 audit = root / ".codex/minitool-zip-builder/scripts/audit_artifact.py"
 files = ["index.html", "boot.js", "app.js", "style.css"]
 

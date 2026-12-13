@@ -28,12 +28,20 @@ class SoundEngine {
     if (!this.ctx) {
       const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AC) return null;
-      this.ctx = new AC();
-      this.bus = this.ctx.createGain();
-      this.bus.connect(this.ctx.destination);
+      try {
+        const ctx = new AC();
+        const bus = ctx.createGain();
+        bus.connect(ctx.destination);
+        this.ctx = ctx;
+        this.bus = bus;
+      } catch {
+        // A WebView may expose AudioContext but refuse output. Never block dispatch.
+        this.active = false;
+        return null;
+      }
     }
     if (this.ctx.state === 'suspended') {
-      void this.ctx.resume();
+      void this.ctx.resume().catch(() => {});
     }
     return this.ctx;
   }
