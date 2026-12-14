@@ -35,7 +35,7 @@ import type {
 import { formatDistance } from '@vein-taxi/simulation';
 import { searchAnatomicalNodes } from '@vein-taxi/route-engine';
 import type { AppPhase, MapLayers } from './VascularMapView';
-import { version as appVersion } from '../../../../package.json';
+import { version as appVersion } from '../../../package.json';
 import { isMini } from '../minitool/platform';
 import { sfx } from '../utils/sound';
 

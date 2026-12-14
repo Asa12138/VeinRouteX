@@ -6,12 +6,12 @@ export default defineConfig(({ mode }) => ({
   server: {
     port: 5173,
   },
-  // The personal site loads these two files directly from the project Pages site.
-  ...(mode === 'pages' && {
-    base: '/VeinRouteX/',
-    build: {
-      outDir: '../../dist/pages',
-      emptyOutDir: true,
+  base: mode === 'pages' ? '/VeinRouteX/' : '/',
+  build: {
+    outDir: mode === 'pages' ? '../output/pages' : '../output/web',
+    emptyOutDir: true,
+    // The personal site loads these two files directly from the project Pages site.
+    ...(mode === 'pages' && {
       cssCodeSplit: false,
       rollupOptions: {
         output: {
@@ -21,6 +21,6 @@ export default defineConfig(({ mode }) => ({
             : 'assets/[name]-[hash][extname]',
         },
       },
-    },
-  }),
+    }),
+  },
 }));

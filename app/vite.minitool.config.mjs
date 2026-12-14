@@ -15,7 +15,7 @@ export default defineConfig({
         if (id.endsWith('/packages/content/src/index.ts')) {
           return source.replace(/'https?:\/\/[^']+'/g, "''");
         }
-        if (!id.includes('/apps/web/src/') || !id.endsWith('.tsx')) return;
+        if (!id.includes('/app/src/') || !id.endsWith('.tsx')) return;
         // React's inline CSS bypasses Vite's CSS compiler.
         return source
           .replace(/\binset: 0,/g, 'top: 0, right: 0, bottom: 0, left: 0,')
@@ -24,7 +24,7 @@ export default defineConfig({
     },
   ],
   build: {
-    outDir: '../../dist/minitool',
+    outDir: '../output/minitool',
     emptyOutDir: true,
     target: ['es2017', 'chrome61'],
     cssTarget: 'chrome61',

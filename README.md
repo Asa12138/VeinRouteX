@@ -6,6 +6,24 @@
 
 [![血管打车实机界面，绿色路线从左脚大脚趾经心肺通往右手食指](docs/veinroutex.png)](https://asa12138.github.io/apps/veinroutex/?p=toe-to-finger-v2)
 
+## 目录速查
+
+| 想做什么 | 打开哪里 |
+| --- | --- |
+| 找小红书 ZIP、界面截图、海报和试听音频 | `dist/`，历史版本也在这里 |
+| 改游戏界面、交互或语音 | [app/src/](app/src/) 和 [app/public/voice/](app/public/voice/) |
+| 改小红书启动页或打包脚本 | [minitool/](minitool/)，小工具内的交互在 [app/src/minitool/](app/src/minitool/) |
+| 改血管图谱、路线算法或模拟逻辑 | [packages/](packages/) |
+| 查图谱来源和参考资料 | [docs/](docs/) |
+
+`output/` 存放自动生成的文件。每次构建都会重写对应子目录，手工整理的分发资料请放在 `dist/`。
+
+| 在根目录运行 | 生成内容 |
+| --- | --- |
+| `pnpm build` | `output/web/`，供 Cloudflare 部署 |
+| `pnpm build:pages` | `output/pages/`，供 GitHub Pages 部署 |
+| `pnpm build:minitool` | 在 `output/minitool/` 组装和校验，最终 ZIP 写入 `dist/` |
+
 ## 玩法
 
 - 试试 10 条精选路线，或在图上点选起点和终点。互换两站，看看返程会经过哪里。
@@ -21,7 +39,9 @@
 
 点击喇叭可在「语音和音效」「仅音效」「静音」间循环，选择会保存在浏览器或支持缓存的小红书客户端。科普梗模式按实际路线播报，严谨解剖模式仅播报出发和到达。试试叫白蛋白专车后点「免密」，或在等车时催一下司机。
 
-[语音资源](apps/web/public/voice/)为第 006 期 v3 的 11 条干声剪辑和同音色补录的 6 条短句（豆包 Vivi 2.0，24 kHz 单声道 MP3）。网页提前加载发车短音频，其余语音按需加载。离线版随包提供。游戏运行时无需语音服务。
+[语音资源](app/public/voice/)为第 006 期 v3 的 11 条干声剪辑和同音色补录的 6 条短句（豆包 Vivi 2.0，24 kHz 单声道 MP3）。网页提前加载发车短音频，其余语音按需加载。离线版随包提供。游戏运行时无需语音服务。
+
+首次打包前，将上传页提供的校验工具解压到 `.codex/minitool-zip-builder/`。
 
 ## 本地运行
 

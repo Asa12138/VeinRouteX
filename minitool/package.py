@@ -9,9 +9,9 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 source = Path(__file__).resolve().parent
-root = source.parents[2]
+root = source.parent
 dist = root / "dist"
-stage = dist / "minitool"
+stage = root / "output" / "minitool"
 version = json.loads((root / "package.json").read_text("utf-8"))["version"]
 archive = dist / f"VeinRouteX-Xiaohongshu-{version}.zip"
 audit = root / ".codex/minitool-zip-builder/scripts/audit_artifact.py"
@@ -21,7 +21,7 @@ if not audit.is_file():
     sys.exit("请先将上传页指定的 minitool-zip-builder 解压到仓库的 .codex/ 目录。")
 for name in files[:2]:
     shutil.copyfile(source / name, stage / name)
-audio = source.parent / "public" / "voice"
+audio = root / "app" / "public" / "voice"
 (stage / "voice").mkdir(exist_ok=True)
 for clip in sorted(audio.glob("*.mp3")):
     name = "voice/" + clip.name
@@ -51,7 +51,7 @@ for name in files[1:3]:
         sys.exit(f"Check offline compatibility in {name}: {violation[0][:48]}")
 
 subprocess.run([sys.executable, audit, stage], check=True)
-candidate = archive.with_suffix(".candidate.zip")
+candidate = stage.parent / archive.with_suffix(".candidate.zip").name
 with ZipFile(candidate, "w") as bundle:
     for name in files:
         bundle.writestr(ZipInfo(name), (stage / name).read_bytes(), ZIP_DEFLATED, 9)
@@ -59,5 +59,6 @@ with ZipFile(candidate) as bundle:
     if bundle.namelist() != files or bundle.testzip() is not None:
         sys.exit("ZIP contents or CRC check failed")
 subprocess.run([sys.executable, audit, candidate], check=True)
+dist.mkdir(exist_ok=True)
 candidate.replace(archive)
 print(archive, archive.stat().st_size, "bytes", hashlib.sha256(archive.read_bytes()).hexdigest())

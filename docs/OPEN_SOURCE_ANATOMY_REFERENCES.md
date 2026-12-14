@@ -17,7 +17,7 @@ python3 packages/anatomy/import_vccf.py
 git diff -- packages/anatomy/src/vccf.json
 ```
 
-[导入脚本](../packages/anatomy/import_vccf.py)生成 [vccf.json](../packages/anatomy/src/vccf.json)。游戏中的连接关系和站点由 [anatomy](../packages/anatomy/src/) 定义，屏幕布局由 [atlasLayout.ts](../apps/web/src/data/atlasLayout.ts) 调整。画面中的线条长度与实际血管长度不按比例对应。
+[导入脚本](../packages/anatomy/import_vccf.py)生成 [vccf.json](../packages/anatomy/src/vccf.json)。游戏中的连接关系和站点由 [anatomy](../packages/anatomy/src/) 定义，屏幕布局由 [atlasLayout.ts](../app/src/data/atlasLayout.ts) 调整。画面中的线条长度与实际血管长度不按比例对应。
 
 ## 教学与交互参考
 

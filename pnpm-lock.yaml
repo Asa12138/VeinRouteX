@@ -15,29 +15,29 @@ importers:
         specifier: ^3.1.1
         version: 3.2.7
 
-  apps/web:
+  app:
     dependencies:
       '@vein-taxi/anatomy':
         specifier: workspace:*
-        version: link:../../packages/anatomy
+        version: link:../packages/anatomy
       '@vein-taxi/content':
         specifier: workspace:*
-        version: link:../../packages/content
+        version: link:../packages/content
       '@vein-taxi/contracts':
         specifier: workspace:*
-        version: link:../../packages/contracts
+        version: link:../packages/contracts
       '@vein-taxi/geometry':
         specifier: workspace:*
-        version: link:../../packages/geometry
+        version: link:../packages/geometry
       '@vein-taxi/route-engine':
         specifier: workspace:*
-        version: link:../../packages/route-engine
+        version: link:../packages/route-engine
       '@vein-taxi/simulation':
         specifier: workspace:*
-        version: link:../../packages/simulation
+        version: link:../packages/simulation
       '@vein-taxi/storytelling':
         specifier: workspace:*
-        version: link:../../packages/storytelling
+        version: link:../packages/storytelling
       lucide-react:
         specifier: ^0.487.0
         version: 0.487.0(react@19.3.1)

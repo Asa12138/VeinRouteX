@@ -3,7 +3,8 @@ dist/
 .vite/
 *.log
 .DS_Store
-/apps/api/data/
+/.local/
+/output/
 coverage/
 .wrangler/
 .dev.vars*

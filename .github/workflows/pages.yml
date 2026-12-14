@@ -29,14 +29,14 @@ jobs:
       - run: pnpm build:pages
       - name: Check paths used by the personal site
         run: |
-          test -s dist/pages/game.js
-          test -s dist/pages/game.css
-          grep -Fq 'src="/VeinRouteX/game.js"' dist/pages/index.html
-          grep -Fq 'href="/VeinRouteX/game.css"' dist/pages/index.html
-          cp docs/veinroutex.png dist/pages/preview.png
+          test -s output/pages/game.js
+          test -s output/pages/game.css
+          grep -Fq 'src="/VeinRouteX/game.js"' output/pages/index.html
+          grep -Fq 'href="/VeinRouteX/game.css"' output/pages/index.html
+          cp docs/veinroutex.png output/pages/preview.png
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
-          path: dist/pages
+          path: output/pages
 
   deploy:
     needs: build

@@ -8,7 +8,7 @@
     "dev": "pnpm --filter @vein-taxi/web dev",
     "build": "pnpm --filter @vein-taxi/web build",
     "build:pages": "pnpm --filter @vein-taxi/web build --mode pages",
-    "build:minitool": "pnpm --filter @vein-taxi/web exec vite build --mode minitool --config minitool/vite.config.mjs && python3 apps/web/minitool/package.py",
+    "build:minitool": "pnpm --filter @vein-taxi/web exec vite build --mode minitool --config vite.minitool.config.mjs && python3 minitool/package.py",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck"
   },
