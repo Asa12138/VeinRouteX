@@ -1,3 +1,4 @@
+import { lines } from '../minitool/express';
 import type { DisplayMode, ResolvedTrip } from '@vein-taxi/contracts';
 import { isMini, readMiniSound, saveMiniSound } from '../minitool/platform';
 
@@ -25,11 +26,14 @@ export async function saveSound(value: SoundMode) {
 
 // Seconds of recorded speech, independent of the simulation speed.
 const durations = {
+  inflammation:3.45, detour:3, blockage:2.9, narrowing:2.8,
+  insulin:3.6, neutrophil:3.65, lymphocyte:3, urea:3, igg:3.8, virus_model:3.6,
+  oxygen:2.8, caffeine:3.05, glucose:3.1,
   liver: 2.4, passed: 0.92, heart: 1.85, lung: 2.22, eject: 1.58, plaque: 1.78, walk: 2.45,
   leg: 3.08, renal: 3.49, brain: 2.71, coronary: 2.36, scatter: 2.5,
 };
 type Cue = keyof typeof durations;
-type Clip = Cue | 'pickup' | 'start' | 'arrive' | 'night' | 'urge';
+type Clip = Cue | 'pool' | 'pickup' | 'start' | 'arrive' | 'night' | 'urge';
 
 // Schedule at route milestones. Keep short routes and fast rides quiet enough
 // to finish a sentence before the arrival chime.
@@ -73,7 +77,44 @@ export function voiceCues(trip: ResolvedTrip, speed: number, showScatter: boolea
   if (brain) add('brain', brain.startTau - 1, 2);
   const walk = event('walk');
   if (walk && trip.substanceId === 'ibuprofen') add('walk', walk.startTau, 2);
-  return cues.sort((a,b) => a.at - b.at);
+  // Reserve time for traffic before fitting passenger lines and ordinary directions.
+  const reserved: Array<[number,number]> = [];
+  const earliest = (trip.poolWith && speed<=1 ? 3 : 1.4)*speed;
+  function finish(at:number,clip:Cue) {
+    let t=at;
+    for(let i=0;i<durations[clip]+.48;i+=.05)t+=rateAt(t)*speed*.05;
+    return t;
+  }
+  function reserve(clip:Cue, at:number) {
+    const end=finish(at,clip);
+    if(at<earliest || end>=total || reserved.some(([a,b])=>a<end && b>at))return false;
+    reserved.push([at,end]);
+    return true;
+  }
+  const extra: typeof cues=[];
+  const issue=trip.incident;
+  if(issue) {
+    const clip=issue.detour?'detour':issue.road==='thrombus'?'blockage':issue.road==='plaque'?'narrowing':'inflammation';
+    const eta=event('traffic')?.startTau ?? earliest;
+    const at=Math.max(earliest,Math.min(eta-speed,total-(durations[clip]+.65)*speed));
+    if(reserve(clip,at))extra.push({clip,at});
+  }
+  const x=trip.express;
+  // Prefer organ-specific narration to a generic heartbeat or ejection cue.
+  const landmark = (c: typeof cues[number]) => ['brain','renal','leg','lung','heart','scatter'].includes(c.clip);
+  const directions = x ? [] : cues.filter(c => landmark(c) && reserve(c.clip, c.at));
+  const id=trip.substanceId;
+  const passenger = x && (x.passenger==='virus_model' || trip.destinationNodeId===lines[x.passenger].to) ? x.passenger :
+    id==='glucose'||id==='caffeine'?id:id==='rbc_oxygen'?'oxygen':null;
+  if(passenger && speed<=1) {
+    const early=['virus_model','caffeine','glucose','oxygen'].includes(passenger);
+    const at=early ? earliest : total - durations[passenger] - 1.25;
+    for(const t of [at,earliest,earliest+4]) {
+      if(reserve(passenger,t)){extra.push({clip:passenger,at:t});break;}
+    }
+  }
+  directions.push(...cues.filter(c => (x || !landmark(c)) && reserve(c.clip, c.at)));
+  return [...extra, ...directions].sort((a,b)=>a.at-b.at);
 }
 
 // Reuse one media element across gestures, including delayed dispatch on iOS.

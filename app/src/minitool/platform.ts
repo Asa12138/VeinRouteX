@@ -30,7 +30,7 @@ function version(options?: Options) {
       !/^[1-9]\d{6,}$/.test(String(raw)) || !Number.isSafeInteger(Number(raw))) return 0;
   return Math.floor(Number(raw) / 1000);
 }
-async function clientVersion() {
+export async function clientVersion() {
   const xhs = host();
   const sync = version(xhs?.launchOptions);
   if (sync || typeof xhs?.miniTool?.getLaunchOptions !== 'function') return sync;

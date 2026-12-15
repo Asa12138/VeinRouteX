@@ -21,7 +21,10 @@ export type RoadKind = 'artery' | 'vein' | 'capillary' | 'heart' | 'tissue';
 export type CirculationKind = 'systemic' | 'pulmonary' | 'portal' | 'microcirculation';
 export type BodyRegionId = 'head' | 'neck' | 'thorax' | 'abdomen' | 'pelvis' | 'upper_limb' | 'lower_limb';
 
+export type SpecialPassenger = 'insulin' | 'urea' | 'neutrophil' | 'lymphocyte' | 'igg' | 'virus_model';
+export type RoadCondition = 'clear' | 'inflammation' | 'thrombus' | 'plaque';
 export type SubstanceId =
+  | SpecialPassenger
   | 'ibuprofen'
   | 'rbc_oxygen'
   | 'iv_tracer'
@@ -359,6 +362,18 @@ export interface RoutePhysiologySummary {
 }
 
 export interface ResolvedTrip {
+  poolWith?: string;
+  incident?: { road: RoadCondition; alert: string; affectedEdge?: string; detour: boolean; extraSeconds: number };
+  express?: {
+    passenger: SpecialPassenger;
+    name: string;
+    companion?: string;
+    road: RoadCondition;
+    alert: string;
+    affectedEdge?: string;
+    detour: boolean;
+    extraSeconds: number;
+  };
   routeId: string;
   presetId?: string;
   routeKind?: 'preset' | 'custom_combo' | 'point_to_point';

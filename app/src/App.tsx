@@ -9,7 +9,7 @@ import type {
 } from '@vein-taxi/contracts';
 import { createRouteGeometry } from '@vein-taxi/geometry';
 import { createSimulationModel } from '@vein-taxi/simulation';
-import { getCatalog, getPresetTrip, planPointToPointRoute } from '@vein-taxi/route-engine';
+import { getCatalog, getPresetTrip } from '@vein-taxi/route-engine';
 import { readTrip, SPEED_OPTIONS } from './utils/share';
 import { ArrivalModal } from './components/ArrivalModal';
 import { BookingPanel } from './components/BookingPanel';
@@ -35,6 +35,7 @@ import { MAX_SCALE } from './utils/navigation';
 import { sfx } from './utils/sound';
 import { nextSound, readSound, saveSound, soundLabels, voice, voiceCues, type SoundMode } from './utils/voice';
 
+import { dispatchTrip, planTrip, quoteTrip } from './minitool/express';
 import { isMini } from './minitool/platform';
 
 function readViewport() {
@@ -49,10 +50,16 @@ export const App: React.FC = () => {
   const [viewport, setViewport] = useState(readViewport);
   const [initial] = useState(() => readTrip(isMini ? '' : window.location.search, catalog));
   const [invalidLink, setInvalidLink] = useState(initial.invalid);
-  const [trip, setTrip] = useState<ResolvedTrip>(() => layoutTrip(initial.trip));
+  const [baseTrip, setTrip] = useState<ResolvedTrip>(initial.trip);
+  const [pool, setPool] = useState(initial.pool);
+  const sharedRoad = useRef(initial.road);
+  const [ride, setRide] = useState<ResolvedTrip | null>(null);
+  const quote = useMemo(() => quoteTrip(baseTrip, pool), [baseTrip, pool]);
   const [unsupportedError, setUnsupportedError] = useState<UnsupportedRouteResponse | null>(null);
 
   const [phase, setPhase] = useState<AppPhase>('booking');
+  const currentTrip = (phase === 'navigating' || phase === 'arrived') && ride ? ride : quote;
+  const trip = useMemo(() => layoutTrip(currentTrip), [currentTrip]);
   const [mode, setMode] = useState<DisplayMode>(initial.mode);
   const [presentationMode, setPresentationMode] = useState(false);
   const [cleanPlayback, setCleanPlayback] = useState(false);
@@ -212,7 +219,9 @@ export const App: React.FC = () => {
   const activateTrip = useCallback((nextTrip: ResolvedTrip) => {
     voice.stop();
     setCleanPlayback(false);
-    setTrip(layoutTrip(nextTrip));
+    sharedRoad.current = undefined;
+    setTrip(nextTrip);
+    setRide(null);
     setUnsupportedError(null);
     setPhase('booking');
     setTau(0);
@@ -236,7 +245,7 @@ export const App: React.FC = () => {
 
   const handlePlanPointToPoint = useCallback(
     (originNodeId: string, destinationNodeId: string, substanceId?: SubstanceId) => {
-      const res = planPointToPointRoute({
+      const res = planTrip({
         originNodeId,
         destinationNodeId,
         substanceId: substanceId ?? trip.substanceId,
@@ -298,10 +307,14 @@ export const App: React.FC = () => {
 
   const startNavigation = useCallback(() => {
     const st = stateRef.current;
+    if (st.phase === 'booking' || st.phase === 'dispatching') {
+      setRide(dispatchTrip(quote, catalog.substances, sharedRoad.current));
+      sharedRoad.current = undefined;
+    }
     if (st.phase !== 'dispatching') voice.stop();
     const pickup = st.phase === 'dispatching' && st.mode === 'story' && st.speedMultiplier <= 1
       && trip.carrierId === 'albumin' && trip.originNodeId === 'villi';
-    voice.play(pickup ? 'pickup' : 'start', st.mode);
+    voice.play(trip.poolWith && st.mode==='story' && st.speedMultiplier<=1 ? 'pool' : pickup ? 'pickup' : 'start', st.mode);
     setInvalidLink(false);
     if (st.phase === 'arrived' || (st.phase === 'booking' && !st.followCamera)) {
       setCam(getOverviewCamera(st.viewport.w, st.viewport.h, false));
@@ -315,7 +328,7 @@ export const App: React.FC = () => {
     setShowArrivalModal(false);
     setPickMode(null);
     lastStationIdxRef.current = 0;
-  }, [trip]);
+  }, [trip, quote]);
 
   const handleStartOrder = useCallback(
     (skipPay = false) => {
@@ -616,6 +629,8 @@ export const App: React.FC = () => {
   }, []);
 
   const bookingActions = useMemo(() => ({
+    onDismissError: () => setUnsupportedError(null),
+    onTogglePool: () => setPool(v => !v),
     onCancelPayment: () => setPhase('booking'),
     onUrgeDriver: () => {
       sfx.tap();
@@ -726,6 +741,7 @@ export const App: React.FC = () => {
       {(phase === 'booking' || phase === 'paying' || phase === 'dispatching') && (
         <BookingPanel
           presentationMode={presentationMode}
+          onBookExpress={activateTrip}
           onPanelsChange={setPanels}
           catalog={catalog}
           trip={trip}

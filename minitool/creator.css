@@ -1,0 +1,51 @@
+.asa-chip,.asa-bar button,.asa-sheet button{font-family:inherit;cursor:pointer;white-space:nowrap;letter-spacing:0;font-weight:700;border:0;padding:0}
+.asa-chip,.asa-bio,.asa-tip,.asa-actions,.asa-bar{display:flex;align-items:center}
+.asa-chip img,.asa-bio img{display:block;flex:none;border-radius:50%;background:#fff;object-fit:cover}
+.asa-chip{flex:none;justify-content:center;border-radius:22px;padding:3px 10px 3px 3px;color:#fff3ca;background:#18243e;border:1px solid #e1b669;font-size:12px;height:35px}
+.asa-chip img{width:27px;height:27px;margin-right:6px}
+.asa-bar{position:relative;flex:none;text-align:left;padding:6px 9px;border-radius:19px;background:#142c39;color:#f3faf9;border:1px solid #365360}
+.asa-bar .asa-bio{flex:1;min-width:0;text-align:left;background:transparent;color:inherit;border-radius:14px}
+.asa-bio img{margin-right:9px}
+.asa-bio span{min-width:0}
+.asa-bio strong,.asa-bio small{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;line-height:1.45}
+.asa-bio strong{font-size:14px;font-weight:750}
+.asa-bio small{font-size:11px;font-weight:500;color:#a4c3cb}
+.asa-bar .asa-follow,.asa-bar .asa-tip{height:36px;border-radius:20px;font-size:13px;padding:0 14px;margin-left:7px}
+.asa-bar .asa-follow{background:#e52649;color:white}
+.asa-bar .asa-tip{color:#825016;background:#ffebbc}
+.asa-tip[hidden],.asa-sheet button[hidden],.asa-sheet:not([open]),.asa-message:empty{display:none}
+.asa-bar .asa-tip svg,#home .asa-tip svg{width:16px;height:16px;margin-right:4px;fill:none;stroke:currentColor;stroke-width:1.8}
+.asa-bar button:disabled,.asa-sheet button:disabled{opacity:.65}
+.asa-message{position:absolute;left:0;right:0;bottom:100%;margin-bottom:5px;text-align:center;background:#152232;color:white;padding:8px;border-radius:14px;font-size:13px}
+.asa-sheet{position:fixed;top:0;bottom:0;left:0;right:0;margin:0;width:100%;height:100%;max-height:none;max-width:none;padding:0;border:0;background:rgba(3,12,25,.58);color:#142136;z-index:9999}
+.asa-sheet[open]{display:flex;align-items:flex-end;justify-content:center}
+.asa-sheet::backdrop{background:transparent}
+.asa-sheet section{position:relative;width:100%;max-width:480px;max-height:90%;overflow-y:auto;border-radius:26px 26px 0 0;background:white;padding:24px 22px 22px;text-align:left;box-sizing:border-box;padding-bottom:calc(22px + var(--host-bottom,var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))))}
+.asa-sheet .asa-close{position:absolute;top:13px;right:12px;width:42px;height:42px;border-radius:50%;background:transparent;color:#667080;font-size:26px;font-weight:400}
+.asa-sheet .asa-bio img{height:56px;width:56px;border:1px solid #dde1ea;margin-right:12px}
+.asa-sheet .asa-bio strong{font-size:18px}
+.asa-sheet .asa-bio small{font-size:13px;color:#657185}
+.asa-sheet h2{margin:20px 0 7px;font-size:21px;font-weight:800;color:#142136;letter-spacing:0}
+.asa-sheet p{margin:0 0 22px;color:#49546a;font-size:14px;line-height:2}
+.asa-sheet b,.asa-sheet em{display:inline-block;line-height:23px;padding:0 9px;border-radius:16px;background:#ecf0f5;color:#132338;font-style:normal;font-weight:700}
+.asa-sheet b{letter-spacing:2px}
+.asa-sheet em{color:#d71940;background:#ffecf1}
+.asa-sheet .asa-actions button{height:46px;border-radius:24px;font-size:15px;flex:1}
+.asa-sheet .asa-share{background:#f0f3f8;color:#2a3850;margin-right:10px}
+.asa-sheet .asa-done{background:#e52649;color:white}
+@media(max-width:380px){
+  .asa-bar{padding:5px 6px}
+  .asa-bar .asa-follow,.asa-bar .asa-tip{padding:0 10px;margin-left:5px;font-size:12px}
+  .asa-bar .asa-bio img{width:34px;height:34px;margin-right:6px}
+  .asa-bar strong{font-size:13px}
+  .asa-chip{font-size:11px;padding-right:7px}
+  .asa-chip img{margin-right:4px;width:24px;height:24px}
+}
+@media(max-width:345px){
+  .asa-bar .asa-tip,.asa-bar .asa-follow{padding:0 8px}
+  .asa-bar .asa-tip svg,#home .asa-tip svg{display:none}
+  .asa-chip img{display:none}
+  .asa-chip{padding:0 7px}
+}
+
+.asa-sheet section:focus{outline:none}

@@ -11,13 +11,13 @@ export const travelTime = (edge: VesselEdge) => Math.max(0.25, edge.physiologica
 
 // Seed the frontier with the first hop. For A → A this excludes the empty path.
 // All directed cycles in the atlas traverse both ventricles and a pulmonary bed.
-export function shortestPath(origin: string, destination: string): VesselEdge[] | null {
+export function shortestPath(origin: string, destination: string, closed?: string): VesselEdge[] | null {
   const frontier = new Map<string,number>();
   const previous = new Map<string,VesselEdge>();
   const settled = new Set<string>();
   function expand(id: string, cost: number) {
     for (const edge of outgoing.get(id) ?? []) {
-      if (settled.has(edge.to)) continue;
+      if (edge.id === closed || settled.has(edge.to)) continue;
       const next = cost + travelTime(edge) + 0.00001;
       if (next >= (frontier.get(edge.to) ?? Infinity)) continue;
       frontier.set(edge.to, next);

@@ -1,3 +1,4 @@
+import { LiveRide } from '../minitool/ExpressPanel';
 import { nextSound, soundLabels, type SoundMode } from '../utils/voice';
 import React, { useMemo } from 'react';
 import {
@@ -271,6 +272,7 @@ export const NavigationOverlay = React.memo<NavigationOverlayProps>(({
               overflow: 'hidden',
             }}
           >
+            {(trip.express || trip.poolWith || trip.incident) && <LiveRide trip={trip} tau={tau}/>}
             <div className="nav-turn">
               <div style={{ flexShrink: 0 }}>
                 <ManeuverSvg kind={isArrived ? 'arrive' : man.icon} size={46} />

@@ -22,8 +22,7 @@ body { -webkit-touch-callout: none; -webkit-user-select: none; }
 #root .booking-panel { max-height: 95%; overflow-y: auto; }
 #root .booking-drawer { overflow: hidden; }
 #root .booking-panel:not(.booking-drawer) > * { flex-shrink: 0; }
-#root .mini-receipt { max-height: 100% !important; }
-.mini-receipt > * { flex-shrink: 0; }
+#root .ride-receipt { max-height: 100% !important; }
 .no-flex-gap [style*="display: flex"][style*="--space:"]:not([style*="flex-direction: column"]) > * + *,
 .no-flex-gap [style*="display: inline-flex"][style*="--space:"] > * + * { margin-left: var(--space); }
 .no-flex-gap [style*="flex-direction: column"][style*="--space:"] > * + * { margin-top: var(--space); }
@@ -31,3 +30,29 @@ body { -webkit-touch-callout: none; -webkit-user-select: none; }
   .booking-drawer > div:first-child button { padding-left: 5px !important; padding-right: 5px !important; }
 }
 .notice-dialog:not([open]) { display: none; }
+.asa-top { flex: none; }
+.asa-slot { flex: none; }
+@media(max-width:899px){.asa-slot[data-expanded=true]{display:none}}
+.asa-slot .asa-bar { background:#f1f5fa; color:#162943; border-color:#dbe5f1; border-radius:16px; }
+.asa-slot .asa-bio small { color:#52637c; }
+#root .booking-panel .atlas-counts { display:none; }
+@media(max-width:440px){
+  #root .app-brand { flex-direction:column; padding:2px 7px; line-height:14px; border-radius:12px; }
+  #root .app-version { margin-left:0; font-size:10px; }
+}
+@media(max-width:380px){
+  .mini-toolbar > div:last-child button:first-child { padding:5px 6px !important; }
+  .mini-toolbar > div:last-child button[title] { width:28px !important; }
+}
+@media(max-width:345px){
+  .mini-toolbar > div:last-child button[title] { width:26px !important; }
+  #root .app-brand { padding:2px 4px; }
+  .mini-toolbar > div:last-child button:first-child { padding:4px !important; }
+}
+@media(max-height:675px){
+  #root .booking-drawer { padding:6px 9px !important; gap:5px !important; }
+  .mini-summary { flex-wrap:nowrap !important; white-space:nowrap; overflow-x:auto; }
+  .mini-summary > span { flex:none; }
+  .asa-slot .asa-bar { padding:3px 6px; }
+  .asa-slot .asa-bio img { width:32px; height:32px; }
+}

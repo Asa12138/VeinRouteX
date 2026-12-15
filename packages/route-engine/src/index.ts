@@ -1,6 +1,6 @@
 import type {
   CatalogResponse, ResolvedTrip, ResolveRouteRequest, ResolveRouteResponse, VesselEdge, TripStation,
-  UnsupportedRouteResponse, PlanRouteRequest, CatalogPresetSummary, CatalogSubstance, CarrierId
+  UnsupportedRouteResponse, PlanRouteRequest, CatalogPresetSummary, CatalogSubstance, CarrierId, RoadCondition
 } from '@vein-taxi/contracts';
 import { ANATOMICAL_NODES as nodes, ANATOMICAL_NODE_LIST, VESSEL_EDGES, outgoingEdges, GRAPH_VERSION, CATALOG_ORGANS, VCCF_VESSEL_COUNT } from '@vein-taxi/anatomy';
 import { VERSIONS, DISCLAIMER, CONTENT_PACKS, SUBSTANCES, CARRIERS, ADMINISTRATIONS, TARGETS, PRESET_SUMMARIES, EVIDENCES } from '@vein-taxi/content';
@@ -83,12 +83,12 @@ export function resolveRoute(req: ResolveRouteRequest): ResolveRouteResponse {
 }
 
 function assemble(edges: VesselEdge[], sub: CatalogSubstance, carrierId: CarrierId,
-  administration: ResolvedTrip['administration'], targetId: string, preset?: CatalogPresetSummary): ResolvedTrip {
+  administration: ResolvedTrip['administration'], targetId: string, preset?: CatalogPresetSummary, delay?: import('./timing').Delay): ResolvedTrip {
   const substanceId = sub.id;
   const carrier = CARRIERS.find(c => c.id === carrierId)!;
   const destinationNodeId = edges.at(-1)!.to;
   const routeSummary = summarize(edges);
-  const { anchors, simulation, segments, geometry } = buildTimeline(edges, preset);
+  const { anchors, simulation, segments, geometry } = buildTimeline(edges, preset, delay);
   const stations: TripStation[] = anchors.map(anchor => {
     const n = nodes[anchor.nodeId];
     return {
@@ -178,4 +178,38 @@ export function validateGraphConnectivity() {
     if (!from || !to || !shortestPath(from,to)) result.errors.push([s.id,a,t].join('/'));
   }
   return {...result,ok:result.errors.length === 0};
+}
+
+// Route an illustrative passenger through existing directed vessels. Never invent a bypass.
+export function planExpressRoute(sub: CatalogSubstance, from: string, to: string, road: RoadCondition, original?: ResolvedTrip) {
+  const base = shortestPath(from, to);
+  if (!base) return null;
+  let edges = base;
+  const arteries = base.filter(e => e.kind === 'artery' && e.circulation === 'systemic');
+  let affected = road === 'inflammation' ? base.slice().reverse().find(e => e.kind === 'capillary' || nodes[e.to].kind === 'capillary_bed')
+    : road === 'clear' ? undefined : arteries[arteries.length - 1];
+  if (road === 'thrombus') {
+    // Prefer a branch with another feeding artery and the same circulation.
+    for (const edge of arteries.slice().reverse()) {
+      if (!['cerebral_capillary','right_cerebral_capillary','coronary_myocardium'].includes(to)) break;
+      const alternate = shortestPath(from, to, edge.id);
+      if (!alternate || alternate.length > base.length + 6) continue;
+      const originalBeds = base.filter(e => e.kind === 'capillary').length;
+      if (alternate.filter(e => e.kind === 'capillary').length > originalBeds) continue;
+      edges = alternate;
+      affected = edge;
+      break;
+    }
+  }
+  const detour = edges !== base;
+  const delay = affected && !detour ? {
+    index: edges.indexOf(affected),
+    seconds: road === 'thrombus' ? 12 : road === 'plaque' ? 8 : 5,
+  } : undefined;
+  if (delay) edges = edges.map((e, i) => i === delay.index ?
+    {...e, traffic: road === 'thrombus' ? 'severe' : 'jam'} : e);
+  const preset = original?.presetId ? PRESET_SUMMARIES.find(p => p.id === original.presetId) : undefined;
+  const trip = assemble(edges, sub, original?.carrierId ?? sub.defaultCarrierId,
+    original?.administration ?? 'custom_node', original?.targetId ?? to, detour ? undefined : preset, delay);
+  return { trip, detour, affected, delay };
 }

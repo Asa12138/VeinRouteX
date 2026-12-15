@@ -1,3 +1,4 @@
+import { LastMile } from '../minitool/ExpressPanel';
 import React, { useState } from 'react';
 import { Check, Download, RotateCcw, Share2, Sparkles, Star, X } from 'lucide-react';
 import type { DisplayMode, ResolvedTrip } from '@vein-taxi/contracts';
@@ -98,7 +99,7 @@ export const ArrivalModal: React.FC<ArrivalModalProps> = ({
       }}
     >
       <div
-        className={isMini ? 'animate-float-in mini-receipt' : 'animate-float-in'}
+        className="animate-float-in ride-receipt"
         style={{
           width: '100%',
           maxWidth: 450,
@@ -200,6 +201,11 @@ export const ArrivalModal: React.FC<ArrivalModalProps> = ({
           {trip.booking.arrivalWaitNote ? ` · ${trip.booking.arrivalWaitNote}` : ''}
         </div>
 
+        {(trip.poolWith || (!trip.express && trip.incident)) && <div className="ride-summary">
+          {trip.poolWith && <div>与{trip.poolWith}拼车 · 七五折</div>}
+          {!trip.express && trip.incident?.alert}
+        </div>}
+        <LastMile key={trip.routeId} trip={trip}/>
         {/* Interactive 5-Star Rating */}
         <div
           style={{

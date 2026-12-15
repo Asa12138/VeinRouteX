@@ -9,25 +9,30 @@ function cumulative(weights: number[], total: number) {
   return [0, ...weights.map(w => ((pos += w) / sum) * total)];
 }
 
-function dynamicTimeline(edges: VesselEdge[], totalTauS: number) {
+function dynamicTimeline(edges: VesselEdge[], totalTauS: number, delay?: Delay) {
   const distances = edges.map(e => e.pts.slice(1).map(([x, y], i) => Math.hypot(x - e.pts[i][0], y - e.pts[i][1])));
   // Short capillary/tissue segments still need visible map progress.
   const us = cumulative(distances.map(ds => Math.max(65, ds.reduce((a, b) => a + b, 0))), 1);
   const times = cumulative(edges.map(travelTime), totalTauS);
+  if (delay) for (let i = delay.index + 1; i < times.length; i++) times[i] += delay.seconds;
   const controlPoints: RouteControlPoint[] = [];
-  const simulation: ResolvedTrip['simulation'] = { speedKeys: [], uKnots: [], landmarksTau: { arrive: totalTauS }, ratePlan: [[0, 1]] };
+  const simulation: ResolvedTrip['simulation'] = { speedKeys: [], uKnots: [], landmarksTau: { arrive: times[times.length - 1] }, ratePlan: [[0, 1]] };
   for (const [i, e] of edges.entries()) {
     const local = cumulative(distances[i], 1);
     for (const [j, [x, y]] of e.pts.slice(0, -1).entries()) {
       controlPoints.push({ x, y, t: us[i] + (us[i + 1] - us[i]) * local[j], nodeId: j === 0 ? e.from : undefined });
     }
-    simulation.speedKeys.push([(times[i] + times[i + 1]) / 2, e.nominalSpeedCmps]);
+    const duration = times[i + 1] - times[i];
+    const speed = delay?.index === i ? e.nominalSpeedCmps * (duration - delay.seconds) / duration : e.nominalSpeedCmps;
+    if (delay?.index === i) {
+      simulation.speedKeys.push([times[i] + duration * 0.06, speed], [times[i] + duration * 0.94, speed]);
+    } else simulation.speedKeys.push([(times[i] + times[i + 1]) / 2, speed]);
   }
   const last = edges.at(-1)!;
   const [x, y] = last.pts.at(-1)!;
   controlPoints.push({ x, y, t: 1, nodeId: last.to });
   simulation.speedKeys.unshift([0, edges[0].nominalSpeedCmps]);
-  simulation.speedKeys.push([totalTauS, last.nominalSpeedCmps]);
+  simulation.speedKeys.push([times[times.length - 1], last.nominalSpeedCmps]);
   us.forEach((u, i) => {
     simulation.uKnots.push([times[i], u]);
     simulation.landmarksTau[edges[i]?.from ?? last.to] ??= times[i];
@@ -35,13 +40,15 @@ function dynamicTimeline(edges: VesselEdge[], totalTauS: number) {
   return { controlPoints, simulation };
 }
 
-export function buildTimeline(edges: VesselEdge[], preset?: CatalogPresetSummary) {
+export interface Delay { index: number; seconds: number }
+export function buildTimeline(edges: VesselEdge[], preset?: CatalogPresetSummary, delay?: Delay) {
   const legacy = preset?.id.endsWith('-v1') ? preset : undefined;
   const totalCm = legacy?.totalCm ?? Number(edges.reduce((s, e) => s + e.physiologicalLengthCm, 0).toFixed(6));
-  const totalTauS = legacy?.totalTauS ?? Math.min(52, Math.max(10, Math.ceil(edges.reduce((s, e) => s + travelTime(e), 0))));
-  const classic = preset?.id === 'ibu-temple-v1';
+  const baseTime = legacy?.totalTauS ?? Math.min(52, Math.max(10, Math.ceil(edges.reduce((s, e) => s + travelTime(e), 0))));
+  const totalTauS = baseTime + (delay?.seconds ?? 0);
+  const classic = !delay && preset?.id === 'ibu-temple-v1';
   const { controlPoints, simulation } = classic ? { controlPoints: originalPoints, simulation: originalSimulation }
-    : dynamicTimeline(edges, totalTauS);
+    : dynamicTimeline(edges, baseTime, delay);
   const model = createSimulationModel(simulation, totalCm, totalTauS);
   function tauAt(u: number) {
     if (u === 0 || u === 1) return u * totalTauS;

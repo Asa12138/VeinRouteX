@@ -20,6 +20,7 @@ function arrival(id: CatalogSubstance['id'], target: string, walk: boolean): [st
   if (id === 'caffeine') return ['cerebral_capillary','right_cerebral_capillary','cerebellum'].includes(target)
     ? ['咖啡因能穿过血脑屏障，和腺苷抢座，让困意暂时退场。', '路线止于脑毛细血管。咖啡因可通过血脑屏障，在中枢拮抗腺苷受体。']
     : ['这位咖啡因乘客跟着血流到了这里，另一些去了脑部。', '此处展示咖啡因随体循环分布，中枢兴奋作用涉及腺苷受体拮抗。'];
+  if (id !== 'ibuprofen') return ['已到达目标血管床。','本段追踪止于局部血管。'];
   const knee = target === 'left_knee';
   return [
     (walk ? '阿白师傅留在血管里，布洛芬下车了。' : '这里看到的是随血流经过的布洛芬。') + '它能抑制 COX，让前列腺素少一些，减轻疼痛。',

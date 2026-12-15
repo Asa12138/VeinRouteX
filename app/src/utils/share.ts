@@ -1,5 +1,6 @@
-import type { CatalogResponse, DisplayMode, ResolvedTrip } from '@vein-taxi/contracts';
-import { getPresetTrip, planPointToPointRoute } from '@vein-taxi/route-engine';
+import type { CatalogResponse, DisplayMode, ResolvedTrip, RoadCondition } from '@vein-taxi/contracts';
+import { passengers, planTrip, roads } from '../minitool/express';
+import { getPresetTrip } from '@vein-taxi/route-engine';
 
 export const SPEED_OPTIONS = [0.25, 0.5, 1, 2, 4];
 
@@ -16,6 +17,8 @@ export function tripUrl(base: string, trip: ResolvedTrip, mode: DisplayMode, spe
     p.set('sub', trip.substanceId);
     p.set('carrier', trip.carrierId);
   }
+  if (trip.poolWith) p.set('pool', '1');
+  p.set('road', trip.incident?.road ?? 'clear');
   p.set('mode', mode);
   p.set('speed', String(speed));
   p.set('rating', String(rating));
@@ -34,17 +37,21 @@ export function readTrip(search: string, catalog: CatalogResponse) {
   if (!preset && from && to) {
     const sub = params.get('sub') ?? 'iv_tracer';
     const carrier = params.get('carrier');
-    const passenger = catalog.substances.find(s => s.id === sub);
+    const special = passengers.find(id => id === sub);
+    const substanceId = special ?? catalog.substances.find(s => s.id === sub)?.id;
     const vehicle = catalog.carriers.find(c => c.id === carrier);
-    if (passenger && (carrier == null || vehicle)) {
-      const result = planPointToPointRoute({
-        originNodeId: from, destinationNodeId: to, substanceId: passenger.id,
+    if (substanceId && (carrier == null || (special ? carrier === 'free_plasma' : vehicle))) {
+      const result = planTrip({
+        originNodeId: from, destinationNodeId: to, substanceId,
         carrierId: vehicle?.id, allowRoundTrip: true, mode,
       });
       if (result.status === 'supported') trip = result;
     }
   }
+  const road = params.get('road');
   return {
+    pool: !!trip && params.get('pool') === '1',
+    road: trip && road && Object.hasOwn(roads, road) ? road as RoadCondition : undefined,
     trip: trip ?? getPresetTrip(catalog.presets[0].id)!,
     invalid: !trip && ['s', 'p', 'from', 'to'].some(key => params.has(key)),
     mode,

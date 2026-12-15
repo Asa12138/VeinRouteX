@@ -1,3 +1,4 @@
+import { isMini } from '../minitool/platform';
 import type { Vec2 } from '@vein-taxi/contracts';
 
 export interface CameraState {
@@ -92,7 +93,9 @@ export function getOverviewCamera(vw: number, vh: number, booking: boolean, pane
   const rail = !booking && sidebar ? 60 : 0;
   const top = sidebar ? 48 : booking ? panels.top + 36 : Math.min(164, vh * 0.31);
   const bottom = sidebar ? 28 : booking ? panels.bottom + 15 : Math.min(166, vh * 0.31);
-  const scale = clamp(Math.min((vh - top - bottom) / 4800, (vw - sidebar - 90) / 1850), 0.035, 0.32);
+  // On short MiniTool screens the host capsule and creator row leave less than 168px.
+  const minScale = isMini && booking && !sidebar ? 0.014 : 0.035;
+  const scale = clamp(Math.min((vh - top - bottom) / 4800, (vw - sidebar - 90) / 1850), minScale, 0.32);
   return {
     cx: 540, cy: 2400, scale, rot: 0, tilt: 0,
     ax: (vw + sidebar - rail) / 2, ay: (vh + top - bottom) / 2,

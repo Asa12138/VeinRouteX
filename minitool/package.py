@@ -12,7 +12,7 @@ source = Path(__file__).resolve().parent
 root = source.parent
 dist = root / "dist"
 stage = root / "output" / "minitool"
-version = json.loads((root / "package.json").read_text("utf-8"))["version"]
+version = json.loads((source / "release.json").read_text("utf-8"))["version"]
 archive = dist / f"VeinRouteX-Xiaohongshu-{version}.zip"
 audit = root / ".codex/minitool-zip-builder/scripts/audit_artifact.py"
 files = ["index.html", "boot.js", "app.js", "style.css"]
@@ -21,13 +21,15 @@ if not audit.is_file():
     sys.exit("请先将上传页指定的 minitool-zip-builder 解压到仓库的 .codex/ 目录。")
 for name in files[:2]:
     shutil.copyfile(source / name, stage / name)
+shutil.copyfile(source / "asa.jpg", stage / "asa.jpg")
+files.append("asa.jpg")
 audio = root / "app" / "public" / "voice"
 (stage / "voice").mkdir(exist_ok=True)
 for clip in sorted(audio.glob("*.mp3")):
     name = "voice/" + clip.name
     shutil.copyfile(clip, stage / name)
     files.append(name)
-if not audio.is_dir() or len(files) == 4:
+if not audio.is_dir() or len(files) == 5:
     sys.exit("Missing navigation audio")
 if sorted(p.relative_to(stage).as_posix() for p in stage.rglob("*") if p.is_file()) != sorted(files):
     sys.exit("Unexpected files in minitool build")

@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpDown,
   Car,
+  Users,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -11,6 +12,7 @@ import {
   Delete,
   Dices,
   Github,
+  Info,
   Layers,
   Map as MapIcon,
   Presentation,
@@ -25,7 +27,6 @@ import {
 import type {
   BodyRegionId,
   CatalogResponse,
-  ContentPackId,
   DisplayMode,
   ResolvedTrip,
   SearchNodeResult,
@@ -36,10 +37,16 @@ import { formatDistance } from '@vein-taxi/simulation';
 import { searchAnatomicalNodes } from '@vein-taxi/route-engine';
 import type { AppPhase, MapLayers } from './VascularMapView';
 import { version as appVersion } from '../../../package.json';
-import { isMini } from '../minitool/platform';
+import { isMini, clientVersion } from '../minitool/platform';
+import { Rider } from '../minitool/ExpressPanel';
+import { companionFor, expressTrip, fareFor, featuredNames, isSpecial, lines, passengers, riderInfo, routeGroups } from '../minitool/express';
+import release from '../../../minitool/release.json';
 import { sfx } from '../utils/sound';
 
 interface BookingPanelProps {
+  onDismissError: () => void;
+  onTogglePool: () => void;
+  onBookExpress: (trip: ResolvedTrip) => void;
   onPanelsChange: (panels: { top: number; bottom: number }) => void;
   catalog: CatalogResponse;
   trip: ResolvedTrip;
@@ -81,7 +88,7 @@ const REGION_ZH: Record<string, string> = {
   lower_limb: '下肢',
 };
 
-const SUBSTANCE_EMOJI: Record<SubstanceId, string> = {
+const SUBSTANCE_EMOJI: Partial<Record<SubstanceId, string>> = {
   ibuprofen: '💊',
   rbc_oxygen: '🩸',
   iv_tracer: '💧',
@@ -89,6 +96,22 @@ const SUBSTANCE_EMOJI: Record<SubstanceId, string> = {
   nitroglycerin: '🫀',
   glucose: '🍬',
 };
+
+const organEmoji: Record<string,string> = {
+  brain:'🧠', cerebellum:'🧠', scalp:'💆', sublingual:'👅', thyroid:'🦋', heart:'🫀',
+  liver:'🧪', stomach:'🍽️', spleen:'🛡️', pancreas:'🍬', gallbladder:'💚', intestine:'🥨',
+  colon:'🌀', adrenal:'⚡', bladder:'💧', eye:'👁️', kidney:'🫘', lung:'🫁', hand:'✋', foot:'🦶',
+};
+const shortNames: Partial<Record<SubstanceId,string>> = {rbc_oxygen:'红细胞',iv_tracer:'示踪剂'};
+
+function RouteFare({cost, shared}: {cost:number; shared:boolean}) {
+  return <div className="route-fare" style={{textAlign:'right',flexShrink:0}}>
+    <div className="tabular-nums" style={{fontSize:16,fontWeight:800,color:'#0f172a',lineHeight:1}}>
+      {fareFor(cost,shared)}
+    </div>
+    <div style={{fontSize:10,fontWeight:700,color:'#64748b',marginTop:2}}>ATP</div>
+  </div>;
+}
 
 export const BookingPanel = React.memo<BookingPanelProps>(({
   onPanelsChange,
@@ -103,6 +126,9 @@ export const BookingPanel = React.memo<BookingPanelProps>(({
   unsupportedError,
   dispatchProgress,
   urged,
+  onDismissError,
+  onTogglePool,
+  onBookExpress,
   onSelectPreset,
   onPlanPointToPoint,
   onSwapEndpoints,
@@ -120,18 +146,35 @@ export const BookingPanel = React.memo<BookingPanelProps>(({
   onSkipDispatch,
   onFocusOverview,
 }) => {
-  const [tab, setTab] = useState<'presets' | 'organs'>('presets');
+  const [tab, setTab] = useState<'presets' | 'organs' | 'riders'>('presets');
   const [drawerCollapsed, setDrawerCollapsed] = useState(() => window.innerWidth < 900);
   const planner = useRef<HTMLDivElement>(null);
   const drawer = useRef<HTMLDivElement>(null);
   const notice = useRef<HTMLDialogElement>(null);
+  const [infoId,setInfoId] = useState<SubstanceId | null>(null);
+  const details = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = details.current;
+    if (!infoId || !dialog) return;
+    if (dialog.showModal) dialog.showModal();
+    else dialog.setAttribute('open', '');
+  }, [infoId]);
+  const authorTop = useRef<HTMLDivElement>(null);
+  const authorBottom = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!isMini || phase !== 'booking' || !authorTop.current || !authorBottom.current) return;
+    return window.mountCreator(authorTop.current, authorBottom.current, {
+      version: clientVersion(), key: 'veinroute.creatorSeen', rewardEnabled: release.rewardEnabled,
+      atHome: () => !notice.current?.open && !details.current?.open,
+    });
+  }, [phase]);
   useEffect(() => {
     const a = planner.current;
     const b = drawer.current;
     if (!a || !b) return;
     const measure = () => {
       if (a.offsetHeight > window.innerHeight * 0.5) return;
-      onPanelsChange({ top: a.offsetTop + a.offsetHeight, bottom: b.offsetHeight + 10 });
+      onPanelsChange({ top: a.offsetTop + a.offsetHeight, bottom: b.offsetHeight + (isMini && drawerCollapsed ? 4 : 10) });
     };
     measure();
     if (typeof ResizeObserver === 'function') {
@@ -144,7 +187,7 @@ export const BookingPanel = React.memo<BookingPanelProps>(({
     return () => window.removeEventListener('resize', measure);
   }, [phase, onPanelsChange, drawerCollapsed, trip]);
   const [showLayerMenu, setShowLayerMenu] = useState(false);
-  const [packFilter, setPackFilter] = useState<'all' | ContentPackId>('all');
+  const [packFilter, setPackFilter] = useState<'all' | typeof routeGroups[number]>('all');
   const [regionFilter, setRegionFilter] = useState<'all' | BodyRegionId>('all');
   const [payMethod, setPayMethod] = useState<'weixue' | 'zhifubao'>('weixue');
   const [payStep, setPayStep] = useState<'method' | 'keypad' | 'success'>('method');
@@ -184,7 +227,27 @@ export const BookingPanel = React.memo<BookingPanelProps>(({
     return searchAnatomicalNodes(raw.trim() === current ? '' : raw.trim(), 18).results;
   }, [activeField, currentDestLabel, currentOriginLabel, destText, originText]);
 
-  const filteredPresets = catalog.presets.filter((p) => packFilter === 'all' || p.contentPack === packFilter);
+  const nameOf = (id:SubstanceId) => isSpecial(id) ? lines[id].name :
+    shortNames[id] ?? catalog.substances.find(sub=>sub.id===id)?.nameZh ?? id;
+  const riderIcon = (id:SubstanceId) => isSpecial(id) ? <Rider id={id} size={26}/> :
+    <span aria-hidden="true">{SUBSTANCE_EMOJI[id]}</span>;
+  const riderName = nameOf(trip.substanceId);
+  const closeList = () => {setDrawerCollapsed(true); onFocusOverview();};
+  const chooseRider = (id:SubstanceId) => {
+    if (trip.substanceId !== id) onPlanPointToPoint(trip.originNodeId,trip.destinationNodeId,id);
+    else onDismissError();
+    closeList();
+  };
+  const infoButton = (id:SubstanceId) => (
+    <button className="rider-info" aria-label={'查看'+nameOf(id)+'介绍'} aria-haspopup="dialog"
+      onClick={()=>{sfx.tap();setInfoId(id);}}><Info size={16}/></button>
+  );
+  const filteredPresets = catalog.presets.filter(p => packFilter === 'all' ||
+    packFilter === riderInfo[p.substanceId].group);
+  const showRoutes = !drawerCollapsed && tab==='presets';
+  const featuredRides = useMemo(() => showRoutes ? passengers.map(id=>({
+    id, base:expressTrip(id,false,'clear')!
+  })) : [], [showRoutes]);
   const filteredOrgans = catalog.organs.filter((o) => regionFilter === 'all' || o.region === regionFilter);
   const dist = formatDistance(trip.geometry.totalCm);
 
@@ -223,6 +286,14 @@ export const BookingPanel = React.memo<BookingPanelProps>(({
     const s = trip.routeSummary;
     if (!s) return [];
     const tags: Array<{ text: string; bg: string; color: string }> = [];
+    tags.push({text: riderName + (trip.poolWith?' + '+trip.poolWith:''), bg:'#e6f0ff',color:'#185ac2'});
+    if (trip.poolWith) tags.push({text:'拼车七五折',bg:'#dcfce7',color:'#116646'});
+    if (isMini) {
+      if (!trip.poolWith) tags.push(s.passesPulmonaryLoop
+        ? {text:'经肺循环',bg:'#e0f2fe',color:'#0369a1'}
+        : {text:s.vesselCount+' 段血管',bg:'#f1f5f9',color:'#334155'});
+      return tags;
+    }
     if (s.passesLiverFirstPass) {
       tags.push({ text: '过肝首过安检', bg: '#f3e8ff', color: '#7e22ce' });
     } else {
@@ -242,7 +313,7 @@ export const BookingPanel = React.memo<BookingPanelProps>(({
     }
     tags.push({ text: `跨 ${s.vesselCount} 段血管`, bg: '#f1f5f9', color: '#334155' });
     return tags;
-  }, [trip.routeSummary]);
+  }, [trip.routeSummary, riderName, trip.poolWith]);
 
   return (
     <>
@@ -264,14 +335,15 @@ export const BookingPanel = React.memo<BookingPanelProps>(({
           }}
         >
           {/* Brand + Quick controls row */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, pointerEvents: 'auto' }}>
+          <div className={isMini ? 'mini-toolbar' : undefined} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, pointerEvents: 'auto' }}>
             <div className="app-brand">
               <strong>血管打车</strong>
-              <span className="app-version">v{appVersion}</span>
+              <span className="app-version">v{isMini ? release.version : appVersion}</span>
               <span className="atlas-counts">
                 {catalog.atlasStats.nodeCount}站·{catalog.atlasStats.edgeCount}血管
               </span>
             </div>
+            {isMini && <div className="asa-top" ref={authorTop} />}
             {!isMini && (
               <a
                 className="github-link"
@@ -805,40 +877,9 @@ export const BookingPanel = React.memo<BookingPanelProps>(({
             {/* Quick Passenger / Substance Selector + Route Physiology Summary */}
             {!activeField && (
               <>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 5, overflowX: 'auto', paddingBottom: 1 }}>
-                  <span style={{ fontSize: 11, fontWeight: 700, color: '#64748b', flexShrink: 0 }}>乘客:</span>
-                  {catalog.substances.map((sub) => {
-                    const active = trip.substanceId === sub.id;
-                    return (
-                      <button
-                        key={sub.id}
-                        onClick={() => {
-                          sfx.tap();
-                          onPlanPointToPoint(trip.originNodeId, trip.destinationNodeId, sub.id);
-                        }}
-                        style={{
-                          padding: '3.5px 8px',
-                          borderRadius: 999,
-                          fontSize: 11.5,
-                          fontWeight: 700,
-                          background: active ? '#0f172a' : '#f1f5f9',
-                          color: active ? '#ffffff' : '#334155',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 4,
-                          flexShrink: 0,
-                        }}
-                      >
-                        <span>{SUBSTANCE_EMOJI[sub.id] ?? '🧬'}</span>
-                        <span>{sub.nameZh}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
                 {/* Live Physiological Route Summary Badges */}
                 {summaryTags.length > 0 && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center' }}>
+                  <div className={isMini ? 'mini-summary' : undefined} style={{ display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center' }}>
                     {summaryTags.map((t) => (
                       <span
                         key={t.text}
@@ -862,7 +903,16 @@ export const BookingPanel = React.memo<BookingPanelProps>(({
                 )}
 
                 {/* Unsupported Guardrail Alert */}
-                {unsupportedError && (
+                {isMini && unsupportedError && (
+                  <div role="alert" className="route-warning">
+                    <ShieldAlert size={17}/>
+                    <div><b>{unsupportedError.title}</b>
+                      <div>{mode==='story'?unsupportedError.explanationStory:unsupportedError.explanationAnatomy}</div>
+                    </div>
+                    <button aria-label="关闭提示" onClick={onDismissError}><X size={17}/></button>
+                  </div>
+                )}
+                {!isMini && unsupportedError && (
                   <div
                     style={{
                       borderRadius: 12,
@@ -909,12 +959,12 @@ export const BookingPanel = React.memo<BookingPanelProps>(({
 
       {/* Bottom Collapsible Ride-Hailing & Whole-Body Organ Explorer Drawer */}
       {phase === 'booking' && (
-        <div ref={drawer} className="booking-panel booking-drawer"
+        <div ref={drawer} data-open={!drawerCollapsed} className="booking-panel booking-drawer"
           style={{
             position: 'fixed',
             left: 12,
             right: 12,
-            bottom: 10,
+            bottom: isMini && drawerCollapsed ? 4 : 10,
             maxWidth: 540,
             margin: '0 auto',
             zIndex: 45,
@@ -926,92 +976,52 @@ export const BookingPanel = React.memo<BookingPanelProps>(({
             display: 'flex',
             flexDirection: 'column',
             gap: 9,
-            maxHeight: drawerCollapsed ? 'auto' : '44vh',
+            maxHeight: drawerCollapsed ? 'none' : '54%',
           }}
         >
           {/* Drawer Header: Tabs + Collapse Toggle */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button
-                onClick={() => {
-                  sfx.tap();
-                  setTab('presets');
-                  setDrawerCollapsed(false);
-                }}
-                style={{
-                  padding: '5px 11px',
-                  borderRadius: 999,
-                  background: !drawerCollapsed && tab === 'presets' ? '#e8f1ff' : '#f3f5f9',
-                  color: !drawerCollapsed && tab === 'presets' ? '#2563eb' : '#475569',
-                  fontSize: 12.5,
-                  fontWeight: 700,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 4,
-                }}
-              >
-                <Car size={13} />
-                <span>精选路线 ({catalog.presets.length})</span>
-              </button>
-              <button
-                onClick={() => {
-                  sfx.tap();
-                  setTab('organs');
-                  setDrawerCollapsed(false);
-                }}
-                style={{
-                  padding: '5px 11px',
-                  borderRadius: 999,
-                  background: !drawerCollapsed && tab === 'organs' ? '#e8f1ff' : '#f3f5f9',
-                  color: !drawerCollapsed && tab === 'organs' ? '#2563eb' : '#475569',
-                  fontSize: 12.5,
-                  fontWeight: 700,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 4,
-                }}
-              >
-                <MapIcon size={13} />
-                <span>器官图鉴 ({catalog.organs.length})</span>
-              </button>
+          <div className="taxi-tabs">
+            <div className="rider-tab">
+              <button aria-expanded={!drawerCollapsed && tab==='riders'} onClick={()=>{
+                sfx.tap(); setTab('riders'); setDrawerCollapsed(tab==='riders' && !drawerCollapsed);
+              }}>乘客身份</button>
+              {infoButton(trip.substanceId)}
             </div>
-
-            <button
-              onClick={() => {
-                sfx.tap();
-                setDrawerCollapsed((c) => !c);
-              }}
-              style={{
-                padding: '4px 9px',
-                borderRadius: 999,
-                background: '#f1f5f9',
-                color: '#475569',
-                fontSize: 11.5,
-                fontWeight: 700,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 3,
-              }}
-            >
-              {drawerCollapsed ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-              <span>{drawerCollapsed ? '展开列表' : '收起列表'}</span>
+            {(['presets','organs'] as const).map(id=>
+              <button key={id} aria-expanded={!drawerCollapsed && tab===id} onClick={()=>{
+                sfx.tap(); setTab(id); setDrawerCollapsed(tab===id && !drawerCollapsed);
+              }}>
+                {id==='presets'?<Car size={15}/>:<MapIcon size={15}/>}
+                {id==='presets'?'精选路线':'器官图鉴'}
+              </button>)}
+            <button aria-label={drawerCollapsed?'展开列表':'收起列表'} onClick={()=>setDrawerCollapsed(v=>!v)}>
+              {drawerCollapsed?<ChevronUp size={18}/>:<ChevronDown size={18}/>}
             </button>
           </div>
 
           {/* Drawer Body */}
           {!drawerCollapsed && (
             <>
-              {tab === 'presets' ? (
+              {tab === 'riders' ? (
+                <div className="rider-grid" style={{overflowY:'auto'}}>
+                  {[...catalog.substances.map(sub=>sub.id),...passengers].map(id=>
+                    <div className="rider-item" key={id}>
+                      <button className="rider-pick" aria-pressed={id===trip.substanceId} onClick={()=>chooseRider(id)}>
+                        {riderIcon(id)}{nameOf(id)}
+                      </button>
+                      {infoButton(id)}
+                    </div>)}
+                </div>
+              ) : tab === 'presets' ? (
                 <>
-                  <div style={{ display: 'flex', gap: 5 }}>
+                  <div className="drawer-filter route-filter" style={{ display: 'flex', gap: 5 }}>
                     {[
-                      { id: 'all', label: '全部路线' },
-                      { id: 'circulation_basic', label: '循环基础' },
-                      { id: 'pharma_special', label: '药物与代谢' },
+                      { id: 'all', label: '全部 '+(catalog.presets.length+passengers.length) },
+                      ...routeGroups.map(id=>({id,label:id})),
                     ].map((f) => (
                       <button
                         key={f.id}
-                        onClick={() => setPackFilter(f.id as 'all' | ContentPackId)}
+                        aria-pressed={packFilter===f.id} onClick={() => setPackFilter(f.id as typeof packFilter)}
                         style={{
                           padding: '3.5px 9px',
                           borderRadius: 8,
@@ -1025,7 +1035,14 @@ export const BookingPanel = React.memo<BookingPanelProps>(({
                       </button>
                     ))}
                   </div>
-                  <div style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 7, paddingRight: 2 }}>
+                  <div key={packFilter} className="route-list" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 7, paddingRight: 2 }}>
+                    {featuredRides.filter(({id})=>packFilter==='all'||riderInfo[id].group===packFilter).map(({id,base})=>
+                      <button className="special-route" key={id} aria-pressed={trip.substanceId===id && trip.originNodeId===lines[id].from && trip.destinationNodeId===lines[id].to}
+                        onClick={()=>{sfx.tap();onBookExpress(base);closeList();}}>
+                        <Rider id={id} size={36}/>
+                        <span>{featuredNames[id]}<small>{lines[id].route}</small></span>
+                        <RouteFare cost={base.booking.atpCost} shared={!!trip.poolWith}/>
+                      </button>)}
                     {filteredPresets.map((p) => {
                       const selected = trip.presetId === p.id;
                       const pDist = formatDistance(p.totalCm);
@@ -1035,6 +1052,7 @@ export const BookingPanel = React.memo<BookingPanelProps>(({
                           onClick={() => {
                             sfx.tap();
                             onSelectPreset(p.id);
+                            closeList();
                           }}
                           style={{
                             textAlign: 'left',
@@ -1096,12 +1114,7 @@ export const BookingPanel = React.memo<BookingPanelProps>(({
                               {pDist.unit} · {p.totalTauS}秒
                             </div>
                           </div>
-                          <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                            <div className="tabular-nums" style={{ fontSize: 16, fontWeight: 800, color: '#0f172a', lineHeight: 1 }}>
-                              {p.atpCost}
-                            </div>
-                            <div style={{ fontSize: 10, fontWeight: 700, color: '#64748b', marginTop: 2 }}>ATP</div>
-                          </div>
+                          <RouteFare cost={p.atpCost} shared={!!trip.poolWith}/>
                         </button>
                       );
                     })}
@@ -1110,7 +1123,7 @@ export const BookingPanel = React.memo<BookingPanelProps>(({
               ) : (
                 <>
                   {/* Whole-Body Organ Explorer by Region */}
-                  <div style={{ display: 'flex', gap: 4, overflowX: 'auto', paddingBottom: 2 }}>
+                  <div className="drawer-filter organ-filter" style={{ flexShrink:0, display: 'flex', gap: 4, overflowX: 'auto', paddingBottom: 2 }}>
                     {(['all', 'head', 'neck', 'thorax', 'abdomen', 'pelvis', 'upper_limb', 'lower_limb'] as const).map((r) => (
                       <button
                         key={r}
@@ -1129,7 +1142,7 @@ export const BookingPanel = React.memo<BookingPanelProps>(({
                       </button>
                     ))}
                   </div>
-                  <div style={{ overflowY: 'auto', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7, paddingRight: 2 }}>
+                  <div className="organ-list" key={regionFilter} style={{ overflowY: 'auto', display: 'grid', gridTemplateColumns: 'repeat(2,minmax(0,1fr))', gap: 7, paddingRight: 2 }}>
                     {filteredOrgans.map((org) => (
                       <div
                         key={org.id}
@@ -1151,7 +1164,7 @@ export const BookingPanel = React.memo<BookingPanelProps>(({
                           style={{ textAlign: 'left', background: 'transparent', padding: 0 }}
                         >
                           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <span style={{ width: 8, height: 8, borderRadius: '50%', background: org.color, flexShrink: 0 }} />
+                            <span aria-hidden="true" style={{fontSize:18}}>{organEmoji[org.id.replace(/^(left|right)_/, '')] ?? '🧬'}</span>
                             <span style={{ fontSize: 13, fontWeight: 800, color: '#0f172a' }}>{org.nameZh}</span>
                           </div>
                           <div style={{ fontSize: 10.5, color: '#64748b', marginTop: 2, fontFamily: 'monospace' }}>
@@ -1203,7 +1216,11 @@ export const BookingPanel = React.memo<BookingPanelProps>(({
           )}
 
           {/* Primary Call Taxi CTA */}
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <div className="taxi-actions" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <button className="pool" aria-pressed={!!trip.poolWith} title={'与'+companionFor(trip.substanceId)+'拼车，车费七五折'}
+              onClick={()=>{sfx.tap();onTogglePool();}}>
+              <Users size={16}/>{trip.poolWith?'已拼车':'拼车'}
+            </button>
             <button
               onClick={() => {
                 sfx.orderPlaced();
@@ -1220,7 +1237,7 @@ export const BookingPanel = React.memo<BookingPanelProps>(({
                 boxShadow: '0 8px 20px rgba(43, 112, 246, 0.35)',
               }}
             >
-              叫 {trip.booking.vehicleTier} · {trip.booking.atpCost} ATP
+              叫车 · {trip.booking.atpCost} ATP
             </button>
             <button
               onClick={() => {
@@ -1251,6 +1268,16 @@ export const BookingPanel = React.memo<BookingPanelProps>(({
           }}>
             仅供科普参考与娱乐，请查阅专业资料 <strong>免责声明 ›</strong>
           </button>
+          {isMini && <div className="asa-slot" ref={authorBottom} data-expanded={!drawerCollapsed} />}
+          {infoId && <dialog ref={details} className="notice-dialog rider-dialog" aria-labelledby="rider-title"
+            onKeyDown={e=>e.stopPropagation()} onClose={()=>setInfoId(null)}>
+            <header>{riderIcon(infoId)}<h3 id="rider-title">{nameOf(infoId)}</h3>
+              <small>{riderInfo[infoId].group}</small>
+            </header>
+            <p>{riderInfo[infoId].intro}</p>
+            <div className="rider-companion"><Users size={16}/>可以与{companionFor(infoId)}拼车</div>
+            <button onClick={()=>setInfoId(null)}>知道了</button>
+          </dialog>}
           <dialog ref={notice} className="notice-dialog" aria-label="免责声明">
             <h3>免责声明</h3>
             <p>{catalog.disclaimer}</p>

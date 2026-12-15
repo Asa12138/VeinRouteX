@@ -1,3 +1,4 @@
+import { Rider } from '../minitool/ExpressPanel';
 import React, { useMemo, useRef } from 'react';
 import type {
   AnatomicalNode,
@@ -1182,9 +1183,11 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
               const right = ['thyroid', 'heart', 'stomach', 'bladder', 'left_hand', 'left_foot'];
               const side = left.includes(org.id) ? -1 : right.includes(org.id) ? 1 : 0;
               if (!side || (s < 0.085 && !['brain','right_lung','stomach','left_hand','right_foot'].includes(org.id))) return null;
+              const tiny = isMini && s < 0.032;
+              if (tiny && (org.id === 'right_lung' || org.id === 'left_hand')) return null;
               const axis = project(540, org.y).x;
               const x = axis + side * Math.min((viewport.w - (viewport.w >= 900 ? 484 : 0)) / 2 - 42, 910 * s + 61);
-              const y = q.y + (org.id === 'left_hand' ? 16 : org.id === 'heart' ? -8 : 0);
+              const y = q.y + (tiny && org.id === 'right_foot' ? -10 : org.id === 'left_hand' ? 16 : org.id === 'heart' ? -8 : 0);
               return (
                 <React.Fragment key={org.id}>
                   <svg width="1" height="1" style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible' }}>
@@ -1496,7 +1499,12 @@ export const VascularMapView: React.FC<VascularMapViewProps> = ({
                     : 'radial-gradient(circle, rgba(70,140,255,0.42) 0%, rgba(70,140,255,0) 70%)',
               }}
             />
-            {inWalk ? (
+            {trip.express ? (
+              <div style={{position:'relative',display:'flex'}}>
+                <Rider id={trip.express.passenger} size={42}/>
+                {trip.express.companion && <strong style={{position:'absolute',left:32,top:27,padding:'2px 5px',borderRadius:9,background:'#fff',color:'#40358c',whiteSpace:'nowrap',fontSize:11}}>+{trip.express.companion}</strong>}
+              </div>
+            ) : inWalk ? (
               <svg width={40} height={40} viewBox="-40 -40 80 80" style={{ display: 'block' }}>
                 <rect x={-12} y={-26} width={24} height={52} rx={12} fill="#ffffff" stroke="#2f7bff" strokeWidth={4} />
                 <rect x={-12} y={0} width={24} height={26} rx={12} fill="#ff9e2c" />

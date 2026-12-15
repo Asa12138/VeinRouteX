@@ -3,6 +3,8 @@ import { useEffect } from 'react';
 import { App } from '../App';
 import { fitWindow } from './platform';
 import '../styles.css';
+import '../../../minitool/creator.js';
+import '../../../minitool/creator.css';
 import './shell.css';
 
 const container = document.getElementById('root')!;
